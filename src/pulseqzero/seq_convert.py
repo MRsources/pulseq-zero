@@ -456,15 +456,54 @@ def integrate_pulse(rf: RfPulse, t_start, t_end):
     # The fraction of the pulse area inside [t_start, t_end] only depends on
     # the (detached) shape and timing. Multiplying by the live rf.flip_angle
     # tensor keeps the gradient of the user's flip-angle parameter.
-    fraction = pulse_fraction(
+    is_complex, w = pulse_window(
         rf.waveform, float(rf.shape_dur), float(rf.delay), float(t_start), float(t_end)
     )
-    flip = torch.as_tensor(rf.flip_angle) * fraction
-    phase = (
-        rf.phase_offset + 0.0
-    )  # not returned by the _generate_shape() function - extend!
+    if not is_complex:
+        # Real shape: signed area fraction, a negative lobe gives a negative flip.
+        flip = torch.as_tensor(rf.flip_angle) * w.real
+        phase = rf.phase_offset + 0.0
+        return flip, phase
 
+    # Complex shape (phase ramp, adiabatic / phase modulated pulses, constant
+    # shape phase): the sub-pulse is the complex area of the window. Its
+    # magnitude scales the flip angle, its phase adds to phase_offset.
+    flip = torch.as_tensor(rf.flip_angle) * abs(w)
+    phase = rf.phase_offset + float(np.angle(w)) if w != 0 else rf.phase_offset + 0.0
     return flip, phase
+
+
+@lru_cache(maxsize=4096)
+def pulse_window(
+    shape: RfShape, shape_dur: float, delay: float, t_start: float, t_end: float
+) -> tuple[bool, complex]:
+    """(is the shape complex, area of the window) for one sub-pulse.
+
+    Real shapes: the signed fraction of the pulse area (as pulse_fraction).
+    Complex shapes: the complex area of the window relative to the magnitude of
+    the area of the whole pulse (the flip angle of a complex pulse refers to
+    |integral of the shape|, as in pypulseq).
+    One cached call per sub-pulse: hashing an arbitrary shape for the cache key
+    costs more than the integration itself."""
+    t_rel, amp_shape = pulse_shape(shape, shape_dur)
+    if not (np.iscomplexobj(amp_shape) and np.any(np.imag(amp_shape) != 0)):
+        return False, complex(pulse_fraction.__wrapped__(shape, shape_dur, delay, t_start, t_end))
+
+    time_shape = t_rel + delay
+    amp_shape = np.asarray(amp_shape, dtype=complex)
+    # Clamp the window to the support of the RF shape, as in pulse_fraction.
+    lo = max(t_start, float(time_shape[0]))
+    hi = min(t_end, float(time_shape[-1]))
+    full_area = np.trapezoid(amp_shape, time_shape)
+    if hi <= lo or abs(full_area) == 0:
+        return True, 0j
+    i_start = np.searchsorted(time_shape, lo, side="left")
+    i_end = np.searchsorted(time_shape, hi, side="right")
+    v_start = np.interp(lo, time_shape, amp_shape.real) + 1j * np.interp(lo, time_shape, amp_shape.imag)
+    v_end = np.interp(hi, time_shape, amp_shape.real) + 1j * np.interp(hi, time_shape, amp_shape.imag)
+    time = np.concatenate([[lo], time_shape[i_start:i_end], [hi]])
+    amp = np.concatenate([[v_start], amp_shape[i_start:i_end], [v_end]])
+    return True, complex(np.trapezoid(amp, time) / abs(full_area))
 
 
 @lru_cache(maxsize=256)
