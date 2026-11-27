@@ -424,7 +424,7 @@ def adc_phase(adc: Adc) -> torch.Tensor:
         adc.delay
         + (torch.arange(adc.num_samples, dtype=torch.float32) + 0.5) * adc.dwell
     )
-    return adc.phase_offset - 2 * torch.pi * adc.freq_offset * t_samples
+    return -adc.phase_offset - 2 * torch.pi * adc.freq_offset * t_samples
 
 
 def parse_adc(block: Block) -> tuple[TmpAdc, TmpSpoiler]:

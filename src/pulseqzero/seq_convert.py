@@ -359,7 +359,7 @@ def parse_adc(delay, adc: Adc, grad_x, grad_y, grad_z) -> tuple[TmpAdc, TmpSpoil
         adc.delay
         + (torch.arange(adc.num_samples, dtype=torch.float32) + 0.5) * adc.dwell
     )
-    adc_phase = adc.phase_offset - 2 * torch.pi * adc.freq_offset * t_samples
+    adc_phase = -adc.phase_offset - 2 * torch.pi * adc.freq_offset * t_samples
     return (
         TmpAdc(event_time[:-1], gradm[:-1, :], adc_phase),
         TmpSpoiler(event_time[-1], gradm[-1, 0], gradm[-1, 1], gradm[-1, 2]),
@@ -462,14 +462,14 @@ def integrate_pulse(rf: RfPulse, t_start, t_end):
     if not is_complex:
         # Real shape: signed area fraction, a negative lobe gives a negative flip.
         flip = torch.as_tensor(rf.flip_angle) * w.real
-        phase = rf.phase_offset + 0.0
+        phase = -rf.phase_offset + 0.0
         return flip, phase
 
     # Complex shape (phase ramp, adiabatic / phase modulated pulses, constant
     # shape phase): the sub-pulse is the complex area of the window. Its
-    # magnitude scales the flip angle, its phase adds to phase_offset.
+    # magnitude scales the flip angle, its phase adds to -phase_offset.
     flip = torch.as_tensor(rf.flip_angle) * abs(w)
-    phase = rf.phase_offset + float(np.angle(w)) if w != 0 else rf.phase_offset + 0.0
+    phase = -rf.phase_offset + (float(np.angle(w)) if w != 0 else 0.0)
     return flip, phase
 
 
