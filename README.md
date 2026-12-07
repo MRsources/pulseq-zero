@@ -204,7 +204,13 @@ This matters only if you construct and optimize pulse shapes dynamically. Sinc, 
 
 ### pTx `shim_array` (optional)
 
-Every RF factory (`make_block_pulse`, `make_gauss_pulse`, `make_sinc_pulse`, `make_arbitrary_rf`) accepts an optional `shim_array` kwarg: a per-channel transmit shim, carried through unchanged to `to_mr0()` / `to_pypulseq()`. It is only meaningful together with Martin's pTx fork of pypulseq (which adds `set_tx_mode`); pulseq-zero re-exports `set_tx_mode` when that fork is detected at import time, and is a no-op for everyone else. Regular single-channel sequences can ignore this parameter entirely.
+Every RF factory (`make_block_pulse`, `make_gauss_pulse`, `make_sinc_pulse`, `make_arbitrary_rf`) accepts an optional `shim_array` kwarg: a per-channel transmit (pTx) shim of shape `(channels, 2)` with `[magnitude, phase in rad]`. Alternatively, add `pp.make_rf_shim(shim_vector)` (complex weight per channel, as in MATLAB Pulseq) to the block of the RF pulse: `seq.add_block(rf, gz, pp.make_rf_shim(w))`. `to_mr0()` puts the shim on the MR-zero pulse (`pulse.shim_array`, complex tensors stay differentiable); `to_pypulseq()` / `write()` export it as the official Pulseq 1.5 `RF_SHIMS` extension, which needs `pypulseq.make_rf_shim` (pypulseq PR #441). It is not part of a pypulseq release yet (1.5.0.post2 does not have it), install pypulseq from GitHub until then:
+
+```bash
+pip install git+https://github.com/pulseq/pypulseq@master
+```
+
+Regular single-channel sequences can ignore this entirely.
 
 
 ## 5. References

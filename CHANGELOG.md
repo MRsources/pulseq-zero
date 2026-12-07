@@ -7,6 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **pTx RF shims with the official Pulseq `RF_SHIMS` extension.**
+  `pp.make_rf_shim(shim_vector)` (complex weight per transmit channel, as in
+  pypulseq and MATLAB Pulseq) in the block of an RF pulse sets the shim of that
+  pulse. `to_mr0()` puts it on the MR-zero pulse (`pulse.shim_array`, complex
+  torch tensors stay differentiable), `write()` exports it as `RF_SHIMS`. A
+  `shim_array` given to the pulse factories is exported the same way. Writing
+  shims needs `pypulseq.make_rf_shim` (pypulseq PR #441), which is not in a
+  pypulseq release yet: `pip install git+https://github.com/pulseq/pypulseq@master`.
+
+### Changed
+
+- `make_extended_trapezoid_area` no longer scales `max_grad` / `max_slew` by
+  0.99, as in pypulseq 1.5.0.post2 and master (only 1.5.0.post1 did). Gradients
+  from it can be one raster shorter than before.
+- `shim_array` of the pulse factories is converted to a float tensor of shape
+  `(channels, 2)`; numpy arrays and lists work now (they failed in `to_mr0()`),
+  complex values or other shapes raise a `ValueError`.
+- A cached `to_mr0()` conversion resets the shim of pulses without one, so a
+  pTx sequence converted before a single-channel one does not leave its shim
+  behind.
+
+### Removed
+
+- Support for the pTx fork of pypulseq (`set_tx_mode`, `FREUDENSPRUNG_PTX`).
+
 ## [1.2.0]
 
 ### Added

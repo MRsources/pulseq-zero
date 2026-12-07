@@ -11,6 +11,23 @@ from .make_grad import make_trapezoid
 from . import _n
 
 
+def _shim_tensor(shim_array: Optional[Array]) -> Optional[torch.Tensor]:
+    """pTx shim as float tensor of shape (channels, 2): [magnitude, phase in rad].
+
+    MR-zero needs a tensor (Pulse.clone() etc.), numpy arrays and lists are
+    converted; a torch tensor keeps its gradient."""
+    if shim_array is None:
+        return None
+    shim = torch.as_tensor(shim_array)
+    if shim.is_complex():
+        raise ValueError("shim_array must have the shape (channels, 2) of [magnitude, phase in rad]; "
+                         "for complex weights per channel use make_rf_shim")
+    shim = shim.to(torch.float32)
+    if shim.dim() != 2 or shim.shape[1] != 2:
+        raise ValueError(f"shim_array must have the shape (channels, 2), got {tuple(shim.shape)}")
+    return shim
+
+
 def make_block_pulse(
     flip_angle: Scalar,
     delay: Scalar = 0.0,
@@ -23,7 +40,7 @@ def make_block_pulse(
     use: str = "undefined",
     freq_ppm: float = 0.0,
     phase_ppm: float = 0.0,
-    # Martins pTx extension
+    # pTx shim, (channels, 2) of [magnitude, phase in rad], written as RF_SHIMS
     shim_array: Optional[Array] = None,
 ) -> RfPulse:
     if system is None:
@@ -58,7 +75,7 @@ def make_block_pulse(
         center=duration / 2,
         ringdown_time=system.rf_ringdown_time,
         use=use,
-        shim_array=shim_array,
+        shim_array=_shim_tensor(shim_array),
         freq_ppm=freq_ppm,
         phase_ppm=phase_ppm,
         waveform=BlockShape(),
@@ -84,7 +101,7 @@ def make_gauss_pulse(
     use: str = "undefined",
     freq_ppm: float = 0.0,
     phase_ppm: float = 0.0,
-    # Martins pTx extension
+    # pTx shim, (channels, 2) of [magnitude, phase in rad], written as RF_SHIMS
     shim_array: Optional[Array] = None,
 ) -> RfPulse | tuple[RfPulse, TrapGrad, TrapGrad]:
     if system is None:
@@ -111,7 +128,7 @@ def make_gauss_pulse(
         center=duration * center_pos,
         ringdown_time=system.rf_ringdown_time,
         use=use,
-        shim_array=shim_array,
+        shim_array=_shim_tensor(shim_array),
         freq_ppm=freq_ppm,
         phase_ppm=phase_ppm,
         waveform=GaussShape(
@@ -176,7 +193,7 @@ def make_sinc_pulse(
     use: str = "undefined",
     freq_ppm: float = 0.0,
     phase_ppm: float = 0.0,
-    # Martins pTx extension
+    # pTx shim, (channels, 2) of [magnitude, phase in rad], written as RF_SHIMS
     shim_array: Optional[Array] = None,
 ) -> RfPulse | tuple[RfPulse, TrapGrad, TrapGrad]:
     if system is None:
@@ -203,7 +220,7 @@ def make_sinc_pulse(
         center=duration * center_pos,
         ringdown_time=system.rf_ringdown_time,
         use=use,
-        shim_array=shim_array,
+        shim_array=_shim_tensor(shim_array),
         freq_ppm=freq_ppm,
         phase_ppm=phase_ppm,
         waveform=SincShape(
@@ -268,7 +285,7 @@ def make_arbitrary_rf(
     freq_ppm: float = 0.0,
     phase_ppm: float = 0.0,
     center: Optional[Scalar] = None,
-    # Martins pTx extension
+    # pTx shim, (channels, 2) of [magnitude, phase in rad], written as RF_SHIMS
     shim_array: Optional[Array] = None,
 ) -> RfPulse | tuple[RfPulse, TrapGrad]:
     if system is None:
@@ -310,7 +327,7 @@ def make_arbitrary_rf(
         center=center,
         ringdown_time=system.rf_ringdown_time,
         use=use,
-        shim_array=shim_array,
+        shim_array=_shim_tensor(shim_array),
         freq_ppm=freq_ppm,
         phase_ppm=phase_ppm,
         waveform=ArbitraryShape(

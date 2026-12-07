@@ -289,6 +289,11 @@ def write_pulse(pulse: mr0.Pulse, ev: TmpPulse):
     pulse.selective = bool(torch.as_tensor(ev.grad_z) != 0)
     if ev.shim_array is not None:
         pulse.shim_array = ev.shim_array
+    else:
+        # The cached sequence may still hold the shim of an earlier conversion
+        # (e.g. pTx before 1Tx with the same block layout): reset to the
+        # MR-zero default of a pulse without shim (Pulse.zero)
+        pulse.shim_array = torch.tensor([[1.0, 0.0]], dtype=torch.float32)
     write_rotation(pulse, ev.angle, ev.phase, ev.freq_offset, ev.use)
 
 

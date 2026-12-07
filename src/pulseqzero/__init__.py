@@ -65,6 +65,7 @@ __all__ = [
     "make_extended_trapezoid_area",
     "make_gauss_pulse",
     "make_label",
+    "make_rf_shim",
     "make_sinc_pulse",
     "make_slr",
     "make_sms",
@@ -88,15 +89,6 @@ try:
 except ImportError:
     pass
 
-# Re-export the shim-generation function if Martin's pTx pulseq is installed
-try:
-    from pypulseq import set_tx_mode as set_tx_mode  # ty: ignore[unresolved-import]
-except ImportError:
-    FREUDENSPRUNG_PTX = False
-else:
-    FREUDENSPRUNG_PTX = True
-    __all__.append("set_tx_mode")
-
 # does not need to be differentiable, use directly from pypulseq
 from pypulseq import Opts, eps, get_supported_labels
 from pypulseq.supported_labels_rf_use import get_supported_rf_uses
@@ -119,6 +111,7 @@ from .wrapper.make_basic import (
     make_trigger,
     make_digital_output_pulse,
     make_label,
+    make_rf_shim,
     make_soft_delay,
 )
 from .wrapper.make_pulse import (

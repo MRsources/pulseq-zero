@@ -307,9 +307,8 @@ def make_extended_trapezoid_area(
         max_grad = system.max_grad
     if max_slew is None:
         max_slew = system.max_slew
-    
-    max_grad = max_grad * 0.99
-    max_slew = max_slew * 0.99
+    # pypulseq 1.5.0.post1 scaled max_grad / max_slew by 0.99 here, later
+    # versions (1.5.0.post2, master) use the system limits as they are
 
     if channel not in ["x", "y", "z"]:
         raise ValueError(

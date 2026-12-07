@@ -1,5 +1,5 @@
 from typing import Optional
-from ..events import Delay, Scalar, Array, Label, SoftDelay, Adc
+from ..events import Delay, Scalar, Array, Label, SoftDelay, Adc, RfShim
 from . import _n
 import pypulseq as pp
 from pypulseq import Opts, get_supported_labels
@@ -44,6 +44,18 @@ def make_label(label: str, type: str, value: int) -> Label:
         raise ValueError("Invalid type. Must be one of 'SET' or 'INC'.")
 
     return Label(label, inc, int(value))
+
+
+def make_rf_shim(shim_vector: Array, system: Optional[Opts] = None) -> RfShim:
+    """RF shim extension (official Pulseq ``RF_SHIMS``), as in MATLAB / pypulseq.
+
+    Add it to the block of the RF pulse it applies to:
+    ``seq.add_block(rf, gz, pp.make_rf_shim(shim_vector))``
+
+    shim_vector: complex weight per transmit channel. A complex torch tensor
+    stays differentiable in ``seq.to_mr0()``.
+    """
+    return RfShim(shim_vector)
 
 
 def make_soft_delay(

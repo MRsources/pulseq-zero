@@ -30,6 +30,8 @@ from .rf_shapes import RfShape
 _PP_ARB_GRAD_HAS_EXTRAS = "first" in _inspect.signature(_pp_make_arbitrary_grad).parameters
 # pypulseq 1.5+ added freq_ppm/phase_ppm to make_adc
 _PP_ADC_HAS_PPM = "freq_ppm" in _inspect.signature(pp.make_adc).parameters
+# make_rf_shim (RF_SHIMS extension, pypulseq PR #441) is not part of a release yet
+_PP_HAS_RF_SHIM = hasattr(pp, "make_rf_shim")
 
 
 # A field that may carry a live torch tensor (differentiable) or a plain number.
@@ -59,7 +61,7 @@ class RfPulse:
     center: Scalar
     ringdown_time: float  # set via system param, do not modify afterwards
     use: str
-    shim_array: Optional[Array]  # Martins pTx extension
+    shim_array: Optional[Array]  # pTx shim [magnitude, phase in rad] per channel
     freq_ppm: Scalar
     phase_ppm: Scalar
     waveform: RfShape  # parameters the waveform is generated from
@@ -298,8 +300,43 @@ class SoftDelay:
         )
 
 
+def check_rf_shim_support() -> None:
+    """Raise if the installed pypulseq cannot write the RF_SHIMS extension."""
+    if not _PP_HAS_RF_SHIM:
+        raise NotImplementedError(
+            "Exporting RF shims (RF_SHIMS extension) needs pypulseq with make_rf_shim: "
+            "pip install git+https://github.com/pulseq/pypulseq@master "
+            "(until a pypulseq release includes it)"
+        )
+
+
+# constructed in make_rf_shim - official Pulseq RF_SHIMS extension
+@dataclass
+class RfShim:
+    """Complex per-channel shim weights for the RF pulse of the same block."""
+    shim_vector: Array  # complex, shape (channels, )
+
+    def to_shim_array(self) -> torch.Tensor:
+        """MR-zero shim_array: (channels, 2) of [magnitude, phase in rad].
+
+        Same layout as MRzeroCore's .seq import of RF_SHIMS. Complex torch
+        tensors keep their gradients."""
+        w = self.shim_vector
+        if not isinstance(w, torch.Tensor):
+            w = torch.as_tensor(np.asarray(w, dtype=np.complex128))
+        w = w.reshape(-1)
+        return torch.stack([w.abs(), w.angle()], dim=-1).to(torch.float32)
+
+    def to_pulseq(self, system: Opts) -> SimpleNamespace:
+        check_rf_shim_support()
+        w = self.shim_vector
+        if isinstance(w, torch.Tensor):
+            w = w.detach().cpu().numpy()
+        return pp.make_rf_shim(np.asarray(w, dtype=np.complex128).reshape(-1))
+
+
 # Type for all pulseq-zero event types
-Event = RfPulse | TrapGrad | ArbitraryGrad | ExtTrapGrad | Adc | Delay | SoftDelay
+Event = RfPulse | TrapGrad | ArbitraryGrad | ExtTrapGrad | Adc | Delay | SoftDelay | RfShim
 
 
 # Helper used in some of the class properties - helps to stay numpy / torch agnostic

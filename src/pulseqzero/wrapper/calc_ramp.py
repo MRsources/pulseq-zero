@@ -1,4 +1,4 @@
-"""Differentiable port of `pypulseq.calc_ramp` (v1.5.0.post1).
+"""Differentiable port of `pypulseq.calc_ramp` (v1.5.0.post1, logic unchanged in v1.5.0.post2 and master).
 
 This port was written by Claude Code and might not be up to the same quality standards as the rest of pulseq-zero.
 

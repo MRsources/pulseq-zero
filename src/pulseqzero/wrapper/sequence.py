@@ -8,7 +8,43 @@ import numpy as np
 from typing import Optional
 from types import SimpleNamespace
 from .. import calc_duration, Opts, seq_convert, seq_convert_cached, __version__
-from ..events import Event, SoftDelay, TrapGrad, ExtTrapGrad, ArbitraryGrad
+from ..events import Event, SoftDelay, TrapGrad, ExtTrapGrad, ArbitraryGrad, RfPulse, RfShim
+
+
+def _copy_block(args) -> list[Event]:
+    """Copy the events of a block; an RfShim is attached to the block's RF pulse.
+
+    The RfShim event itself stays in the block, it is exported as RF_SHIMS
+    extension by to_pypulseq(). The RF pulse copy gets the MR-zero shim_array
+    that to_mr0() uses."""
+    block = [copy(arg) for arg in args]
+    shims = [ev for ev in block if isinstance(ev, RfShim)]
+    if shims:
+        if len(shims) > 1:
+            raise ValueError("Only one RF shim extension per block is allowed")
+        rfs = [ev for ev in block if isinstance(ev, RfPulse)]
+        if len(rfs) != 1:
+            raise ValueError("An RF shim extension needs an RF pulse in the same block")
+        if rfs[0].shim_array is not None:
+            raise ValueError("RF pulse already has a shim_array (set via make_xxx_pulse(shim_array=...))")
+        rfs[0].shim_array = shims[0].to_shim_array()
+    return block
+
+
+def _shim_array_extension(block: list[Event], system: Opts) -> Optional[SimpleNamespace]:
+    """RF_SHIMS extension for an RF pulse that carries a shim_array (e.g. set via
+    make_xxx_pulse(shim_array=...)), but no RfShim event in its block.
+
+    The complex weight is magnitude * exp(1j * phase), the inverse of the
+    [magnitude, phase] layout that to_mr0() and the MR-zero .seq import use.
+    Needs pypulseq with make_rf_shim (see events.check_rf_shim_support)."""
+    if any(isinstance(ev, RfShim) for ev in block):
+        return None
+    rfs = [ev for ev in block if isinstance(ev, RfPulse) and ev.shim_array is not None]
+    if not rfs:
+        return None
+    shim = np.asarray(_n(rfs[0].shim_array), dtype=float).reshape(-1, 2)
+    return RfShim(shim[:, 0] * np.exp(1j * shim[:, 1])).to_pulseq(system)
 
 
 class Sequence:
@@ -46,7 +82,7 @@ class Sequence:
     # =========================================================================
 
     def add_block(self, *args: Event):
-        self.blocks.append([copy(arg) for arg in args])
+        self.blocks.append(_copy_block(args))
 
     def apply_soft_delay(self, **kwargs):
         # In pypulseq, this sets an extra block_duration cache of the sequence.
@@ -115,9 +151,9 @@ class Sequence:
 
     def set_block(self, block_index: int, *args: Event):
         if block_index >= len(self.blocks):
-            self.blocks.append([copy(arg) for arg in args])
+            self.blocks.append(_copy_block(args))
         else:
-            self.blocks[block_index] = [copy(arg) for arg in args]
+            self.blocks[block_index] = _copy_block(args)
 
     def set_definition(self, key, value):
         self.definitions[key] = value
@@ -235,6 +271,9 @@ class Sequence:
             pp_seq = pypulseq.Sequence(system=self.system)
         for block in self.blocks:
             pp_events = [ev.to_pulseq(self.system) for ev in block]
+            shim_ext = _shim_array_extension(block, self.system)
+            if shim_ext is not None:
+                pp_events.append(shim_ext)
             pp_seq.add_block(*pp_events)
         for key, value in self.definitions.items():
             pp_seq.set_definition(key=key, value=_n(value) if not isinstance(value, str) else value)

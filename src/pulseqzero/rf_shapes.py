@@ -20,7 +20,6 @@ import numpy as np
 import pypulseq as pp
 from pypulseq import Opts
 
-from . import FREUDENSPRUNG_PTX
 from .wrapper import _n, _r
 
 if TYPE_CHECKING:
@@ -43,7 +42,6 @@ def _pulse_args(rf: RfPulse, system: Opts) -> dict:
         system=system,
         use=rf.use,
         **({"freq_ppm": _n(rf.freq_ppm), "phase_ppm": _n(rf.phase_ppm)} if _PP_HAS_PPM else {}),
-        **({"shim_array": rf.shim_array} if FREUDENSPRUNG_PTX else {}),
     )
 
 
