@@ -7,6 +7,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+Addresses the code review of the ISMRM Reproducible Research Study Group
+(MRM-26-27588, findings OBS-001 to OBS-010).
+
+### Added
+
+- `demo/quickstart.py`: the README examples as one runnable script. It defines
+  a GRE as a function of TR and TE, exports it, simulates it and optimizes TE
+  against a target image (OBS-003, OBS-004).
+- `demo/phantom.py`: downloads the brain phantom of MR-zero on first use. The
+  demos no longer need the unpublished `demo/brain.npz` (OBS-002).
+- Command-line options for the demos: `--iters`, `--phantom`, `--no-show`, and
+  `--TR`, `--TE`, `--target-TE` for the quickstart (OBS-007).
+- `tests/test_math.py` for the differentiable rounding helpers.
+
+### Changed
+
+- README: recommended Python version and the build prerequisites of
+  `pydisseqt` on other versions (OBS-001); automatic and optional dependencies
+  listed separately (OBS-005); PyPulseq and pulseq-zero shown side by side with
+  the expected output (OBS-006); complete simulation and optimization examples
+  with expected output; migration notes for 0.x moved to their own section
+  (OBS-008); module replacement explained without the word "hijack" (OBS-009);
+  `python -m pytest` as alternative test command (OBS-010).
+- Both demos save their figure (`quickstart.png`, `demo_tse.png`) and document
+  the expected output.
+
+### Fixed
+
+- `pp.round()` with a Python `float` argument recursed infinitely.
+
 ## [1.2.0]
 
 ### Added
