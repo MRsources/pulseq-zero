@@ -8,9 +8,24 @@ magnitude image) while the SAR proxy ``sum(flips**2)`` goes down.
 The sequence is rebuilt from the current flip angles in every iteration.
 ``check_timing()`` translates the whole sequence through PyPulseq, so it runs
 once before the loop instead of in every rebuild.
+
+Run from the repository root:
+
+    uv run demo/main.py              # or: python demo/main.py
+    uv run demo/main.py --help       # iterations, phantom, headless mode
+
+The brain phantom of MR-zero is downloaded on first use (see ``phantom.py``).
+
+Expected output: the timing check passes, then one line per iteration
+(30 by default, about 0.5 s each on a CPU) with the image loss, the SAR proxy
+and the total loss. The SAR proxy decreases in every iteration (from about 125
+to 96), the total loss from 2.0 to about 1.2. The figure (also saved as
+``demo_tse.png``) shows the target image, the image of the best iteration, the
+loss curves and the flip angle train of every iteration: starting from a
+constant 160°, the angles of the late echoes fall to about 125°.
 """
 
-import os
+import argparse
 from time import time
 
 import matplotlib.pyplot as plt
@@ -23,13 +38,12 @@ import pulseqzero
 import sys
 sys.modules["pypulseq"] = pulseqzero
 from write_tse import main as build_tse  # noqa: E402
+from phantom import load_brain  # noqa: E402
 
 
 N_ECHO = 16
-N_ITER = 30
 TARGET_AMPLITUDE = 0.8
 INITIAL_FLIP_DEG = 160.0
-PHANTOM_PATH = os.path.join(os.path.dirname(__file__), 'brain.npz')
 
 
 def simulate(flips, data):
@@ -43,7 +57,15 @@ def simulate(flips, data):
 
 
 def main():
-    data = mr0.VoxelGridPhantom.load(PHANTOM_PATH).slices([36]).build()
+    parser = argparse.ArgumentParser(description='Optimize TSE refocusing flip angles to minimize SAR.')
+    parser.add_argument('--iters', type=int, default=30, help='optimization iterations (default: 30)')
+    parser.add_argument('--phantom', default=None,
+                        help='phantom file (.mat or .npz); default: MR-zero brain, downloaded once')
+    parser.add_argument('--no-show', action='store_true', help='save the figure without opening a window')
+    args = parser.parse_args()
+    N_ITER = args.iters
+
+    data = load_brain(args.phantom, (64, 64))
     build_tse(check_timing=True)  # same timing for every flip angle train
 
     # Target image: the full-180° refocusing train.
@@ -116,14 +138,17 @@ def main():
     for i, flips in enumerate(flip_hist):
         plt.plot(
             [f * 180 / np.pi for f in flips],
-            color=cmap(i / (N_ITER - 1)),
+            color=cmap(i / max(N_ITER - 1, 1)),
         )
-    plt.xlabel('iteration')
+    plt.xlabel('echo')
     plt.ylabel('Flip [°]')
     plt.grid()
 
     plt.tight_layout()
-    plt.show()
+    plt.savefig('demo_tse.png')
+    print('Wrote demo_tse.png')
+    if not args.no_show:
+        plt.show()
 
 
 if __name__ == '__main__':

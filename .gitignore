@@ -5,3 +5,8 @@ dist
 *.egg-info
 *.npz
 !quantalized.npz
+
+# downloaded by demo/phantom.py
+demo/numerical_brain_cropped.mat
+# written by the demos
+*.png
