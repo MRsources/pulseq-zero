@@ -21,7 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **RF pulses are on-resonant hard pulses by default.** `off_res` defaults to
   `False`: every RF pulse is converted as a single instantaneous pulse with
   `pulse.off_res = False`. Other `samples_*` values are set to 1, with a
-  warning. Pass `off_res=True` to get the previous behaviour.
+  warning.
 
 ## [1.2.0]
 
