@@ -246,13 +246,37 @@ class Sequence:
         samples_slicesel: int = 1,
         samples_onres: int = 1,
         cached: bool = True,
+        off_res: bool = False,
     ) -> MRzeroCore.Sequence:
         """Convert to an MR-zero sequence, keeping gradients of tensor parameters.
 
         With ``cached``, the result of the last call with the same block layout
         is reused: only blocks that changed or hold tensors are converted
         again. ``seq_convert_cached.clear_cache()`` frees the cached sequences.
+
+        off_res : bool
+            If true , pulses with a frequency offset or a gradient in
+            their block get ``pulse.off_res = True``. If false (default), every RF pulse 
+            is converted as a single instantaneous pulse (``samples_* = 1``, 
+            with a warning if other values were given) with ``pulse.off_res = False``, i.e.
+            simulated as an on-resonant hard pulse.
         """
+        if not off_res:
+            if (samples_offres, samples_slicesel, samples_onres) != (1, 1, 1):
+                warn(
+                    "off_res=False converts every RF pulse as a single on-resonant "
+                    "pulse; samples_offres / samples_slicesel / samples_onres "
+                    f"({samples_offres}, {samples_slicesel}, {samples_onres}) "
+                    "are set to 1.",
+                    stacklevel=2,
+                )
+            # Both converters return a fresh sequence (the cached one is
+            # cloned), so changing it here does not touch the cache.
+            seq = self.to_mr0(1, 1, 1, cached=cached, off_res=True)
+            for rep in seq:
+                rep.pulse.off_res = False
+            return seq
+
         if cached:
             return seq_convert_cached.convert_cached(self, samples_offres, samples_slicesel, samples_onres)
         return seq_convert.convert(self, samples_offres, samples_slicesel, samples_onres)

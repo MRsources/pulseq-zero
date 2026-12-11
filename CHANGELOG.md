@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.3.0]
+
+### Added
+
+- **`off_res` flag for `Sequence.to_mr0`.** With `off_res=True`, pulses with a
+  frequency offset or a gradient in their block get `pulse.off_res = True` and
+  are converted with the given `samples_offres` / `samples_slicesel` /
+  `samples_onres`.
+
+### Changed
+
+- **RF pulses are on-resonant hard pulses by default.** `off_res` defaults to
+  `False`: every RF pulse is converted as a single instantaneous pulse with
+  `pulse.off_res = False`. Other `samples_*` values are set to 1, with a
+  warning.
+
 ## [1.2.0]
 
 ### Added
