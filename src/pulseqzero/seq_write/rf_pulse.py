@@ -211,6 +211,9 @@ class SeqFileRfPulse:
             if signal.is_scaled_by_flip_angle
             else 1.0
         )
+        # Shapes are inserted in the order of pypulseq: magnitude, phase, time
+        mag_id = shape_lib.insert(SeqFileMagShape(signal))
+        phase_id = shape_lib.insert(SeqFilePhaseShape(signal, negate=scale < 0))
         if signal.has_default_time_shape:
             time_id = 0
         else:
@@ -221,8 +224,8 @@ class SeqFileRfPulse:
         r = common.round_sig
         return cls(
             amplitude=r(abs(scale) * signal.peak, 6),
-            mag_id=shape_lib.insert(SeqFileMagShape(signal)),
-            phase_id=shape_lib.insert(SeqFilePhaseShape(signal, negate=scale < 0)),
+            mag_id=mag_id,
+            phase_id=phase_id,
             time_id=time_id,
             center=r(_n(pulse.center), 6),
             delay=r(delay, 6),

@@ -27,10 +27,11 @@ def get_definitions(seq: Sequence) -> dict:
 
 
 def format_definition(value) -> list[str]:
+    # Like pypulseq, every value is followed by a space
     if isinstance(value, str):
-        return [value]
+        return [f"{value} "]
     elif isinstance(value, (int, float)):
-        return [f"{value:0.9g}"]
+        return [f"{value:0.9g} "]
     elif isinstance(value, (list, tuple, np.ndarray)):
         return [f"{v:0.9g} " if isinstance(v, (int, float)) else f"{v} " for v in value]
     else:

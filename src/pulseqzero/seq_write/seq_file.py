@@ -209,7 +209,8 @@ class SeqFile:
         if len(self.rf_lib) > 0:
             out += [
                 "# Format of RF events:\n"
-                "# id ampl. mag_id phase_id time_shape_id center delay freqPPM phasePPM freq phase use\n"
+                # "freqPPm" is a typo of pypulseq, kept for byte-identical files
+                "# id ampl. mag_id phase_id time_shape_id center delay freqPPm phasePPM freq phase use\n"
                 "# ..   Hz      ..       ..            ..     us    us     ppm  rad/MHz   Hz   rad  ..\n"
                 f'# Field "use" is the initial of: {" ".join(get_supported_rf_uses()).strip()}\n'
                 "[RF]\n"
