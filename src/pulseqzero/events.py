@@ -266,7 +266,7 @@ class Adc:
 @dataclass
 class Delay:
     delay: Scalar
-    _pp_event: SimpleNamespace  # could be a trigger or digital output pulse
+    _pp_event: SimpleNamespace  # the pypulseq delay
 
     @property
     def duration(self) -> Scalar:
@@ -274,6 +274,30 @@ class Delay:
 
     def to_pulseq(self, system: Opts) -> SimpleNamespace:
         return self._pp_event
+
+
+@dataclass
+class Trigger:
+    """A trigger input ("trigger") or digital output pulse ("output").
+
+    Not simulated by MR-zero, but it extends its block: like pypulseq, the
+    trigger lasts until delay + shape_dur. `shape_dur` is the length of the
+    trigger itself, called `duration` in pypulseq; here `duration` includes
+    the delay, like for all other events.
+    """
+
+    type: str  # "trigger" or "output"
+    channel: str
+    delay: Scalar
+    shape_dur: float
+
+    @property
+    def duration(self) -> Scalar:
+        return self.delay + self.shape_dur
+
+    def to_pulseq(self, system: Opts) -> SimpleNamespace:
+        make = pp.make_trigger if self.type == "trigger" else pp.make_digital_output_pulse
+        return make(self.channel, float(_n(self.delay)), self.shape_dur, system)
 
 
 @dataclass
@@ -299,7 +323,7 @@ class SoftDelay:
 
 
 # Type for all pulseq-zero event types
-Event = RfPulse | TrapGrad | ArbitraryGrad | ExtTrapGrad | Adc | Delay | SoftDelay
+Event = RfPulse | TrapGrad | ArbitraryGrad | ExtTrapGrad | Adc | Delay | Trigger | SoftDelay
 
 
 # Helper used in some of the class properties - helps to stay numpy / torch agnostic
