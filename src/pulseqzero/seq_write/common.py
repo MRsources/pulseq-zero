@@ -44,6 +44,13 @@ def round_sig(x: float, digits: int) -> float:
     return round(x, digits - math.ceil(math.log10(abs(x) + 1e-12)))
 
 
+def round_sig_array(x: np.ndarray, digits: int) -> np.ndarray:
+    """`round_sig` for every element of an array (returns a new array)."""
+    x = np.asarray(x, dtype=np.float64)
+    scale = 10.0 ** (digits - np.ceil(np.log10(np.abs(x) + 1e-12)))
+    return np.round(x * scale) / scale
+
+
 T = TypeVar("T", bound=Hashable)
 
 

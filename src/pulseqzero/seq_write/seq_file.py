@@ -3,6 +3,8 @@ from typing import TYPE_CHECKING
 from . import common
 from .. import get_supported_rf_uses
 from .rf_pulse import SeqFileRfPulse
+from .gradient import SeqFileTrap, SeqFileArbGrad
+from .adc import SeqFileAdc
 from ..events import (
     RfPulse,
     TrapGrad,
@@ -57,11 +59,14 @@ class SeqFile:
                     )
                     rf_id = self.rf_lib.insert(rf)
                 elif isinstance(event, TrapGrad):
-                    g_id[CHANNEL[event.channel]] = self.grad_lib.insert(event)
+                    trap = SeqFileTrap.from_event(event, system)
+                    g_id[CHANNEL[event.channel]] = self.grad_lib.insert(trap)
                 elif isinstance(event, (ArbitraryGrad | ExtTrapGrad)):
-                    g_id[CHANNEL[event.channel]] = self.grad_lib.insert(event)
+                    grad = SeqFileArbGrad.from_event(event, system, self.shape_lib)
+                    g_id[CHANNEL[event.channel]] = self.grad_lib.insert(grad)
                 elif isinstance(event, Adc):
-                    adc_id = self.adc_lib.insert(event)
+                    adc = SeqFileAdc.from_event(event, system)
+                    adc_id = self.adc_lib.insert(adc)
                 elif isinstance(event, Delay):
                     raise RuntimeError("I do not know yet how to implement this")
                 elif isinstance(event, SoftDelay):
@@ -114,5 +119,44 @@ class SeqFile:
             ]
             for idx, rf in self.rf_lib.items():
                 out += [f"{idx:.0f} {rf.render()}\n"]
+            out += ["\n"]
+
+        # [TRAP] and [GRADIENTS] share the ids of the grad library
+        arb_grads = [(i, g) for i, g in self.grad_lib.items() if isinstance(g, SeqFileArbGrad)]
+        traps = [(i, g) for i, g in self.grad_lib.items() if isinstance(g, SeqFileTrap)]
+
+        if len(arb_grads) > 0:
+            out += [
+                "# Format of arbitrary gradients:\n"
+                "#   time_shape_id of 0 means default timing (stepping with grad_raster starting at 1/2 of grad_raster)\n"
+                "# id amplitude first last amp_shape_id time_shape_id delay\n"
+                "# ..      Hz/m  Hz/m Hz/m        ..         ..          us\n"
+                "[GRADIENTS]\n"
+            ]
+            for idx, grad in arb_grads:
+                out += [f"{idx:.0f} {grad.render()}\n"]
+            out += ["\n"]
+
+        if len(traps) > 0:
+            out += [
+                "# Format of trapezoid gradients:\n"
+                "# id amplitude rise flat fall delay\n"
+                "# ..      Hz/m   us   us   us    us\n"
+                "[TRAP]\n"
+            ]
+            for idx, trap in traps:
+                out += [f"{idx:2.0f} {trap.render()}\n"]
+            out += ["\n"]
+
+        if len(self.adc_lib) > 0:
+            out += [
+                "# Format of ADC events:\n"
+                "# id num dwell delay freqPPM phasePPM freq phase phase_id\n"
+                "# ..  ..    ns    us     ppm  rad/MHz   Hz   rad       ..\n"
+                "[ADC]\n"
+            ]
+            for idx, adc in self.adc_lib.items():
+                out += [f"{idx:.0f} {adc.render()}\n"]
+            out += ["\n"]
 
         return "".join(out)
