@@ -11,7 +11,7 @@ import MRzeroCore as mr0
 import pulseqzero as pp
 from pulseqzero.seq_convert import MR0_LABELS
 from pulseqzero.seq_convert_cached import clear_cache
-from sequences import ALL
+from sequences import ALL, soft_delay_values
 
 
 def setup_function():
@@ -34,7 +34,7 @@ def test_labels_match_import(name, cached, tmp_path):
         seq = ALL[name](pp)
     path = tmp_path / f"{name}.seq"
     seq.write(str(path))
-    imported = mr0.Sequence.import_file(str(path))
+    imported = mr0.Sequence.import_file(str(path), soft_delays=soft_delay_values(seq))
     converted = seq.to_mr0(cached=cached)
 
     for label in MR0_LABELS:
