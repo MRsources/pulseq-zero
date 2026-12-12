@@ -3,7 +3,7 @@ from typing import TYPE_CHECKING
 from pathlib import Path
 import hashlib
 
-from . import pulseq_15
+from . import seq_file
 
 if TYPE_CHECKING:
     from ..wrapper.sequence import Sequence
@@ -33,7 +33,7 @@ def write(seq: Sequence, file_name: str | Path, create_signature: bool = True) -
         file_name = file_name.with_suffix(file_name.suffix + '.seq')
 
     # Here is where the magic happens: using our own exporter
-    text = pulseq_15.convert(seq)
+    text = seq_file.SeqFile(seq).render()
 
     md5 = None
     if create_signature:
