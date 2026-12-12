@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.5.0]
+
+### Added
+
+- **Labels in `to_mr0`.** Every repetition of the MR-zero sequence gets
+  `adc_labels`, the pulseq label state of each ADC sample, like MR-zero's
+  pulseq importer provides it for a `.seq` file. `get_adc_labels("lin")`
+  and `get_label_changes` now also work on sequences from `to_mr0`, which
+  give every repetition labels (zero where there is no ADC); the importer
+  leaves them out for repetitions without ADC.
+  - As in the importer, all SET labels of a block are applied before its INC
+    labels, and the names are lowercase (`"lin"`, `"par"`, ...). Labels that
+    only control the scanner (`PMC`, `NOROT`, `NOPOS`, `NOSCL`, `ONCE`,
+    `TRID`) are not included.
+  - MR-zero 1.4 itself loses the labels in `Sequence.clone()`, `cuda()` and
+    `cpu()`: read them before moving the sequence to the GPU.
+
 ## [1.4.0]
 
 Adds pulseq-zero's own `.seq` writer and addresses the code review of the
