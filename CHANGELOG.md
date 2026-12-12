@@ -7,11 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-Addresses the code review of the ISMRM Reproducible Research Study Group
-(MRM-26-27588, findings OBS-001 to OBS-010).
+## [1.4.0]
+
+Adds pulseq-zero's own `.seq` writer and addresses the code review of the
+ISMRM Reproducible Research Study Group (MRM-26-27588, findings OBS-001 to
+OBS-010).
 
 ### Added
 
+- **Own Pulseq 1.5 `.seq` writer.** `Sequence.write()` no longer converts the
+  sequence to PyPulseq. It writes the events directly and is about 10-20x
+  faster on the test sequences. The files are byte-identical to those of
+  PyPulseq 1.5, with one exception: soft delay factors are written as they
+  are, while PyPulseq rounds them to integers (0.5 becomes an invalid 0).
+  Supported: RF pulses, trapezoid, arbitrary and extended trapezoid
+  gradients, ADCs, delays, soft delays, labels, triggers and digital outputs.
+  `use_installed_pypulseq_export=True` restores the previous route.
 - `demo/quickstart.py`: the README examples as one runnable script. It defines
   a GRE as a function of TR and TE, exports it, simulates it and optimizes TE
   against a target image (OBS-003, OBS-004).
@@ -33,8 +44,18 @@ Addresses the code review of the ISMRM Reproducible Research Study Group
 - Both demos save their figure (`quickstart.png`, `demo_tse.png`) and document
   the expected output.
 
+- RF pulse shapes are sampled by pulseq-zero itself, matching PyPulseq
+  1.5.0.post2, instead of through PyPulseq.
+- Converting plain floats and one-element tensors to numbers takes a fast
+  path, which speeds up `to_mr0` and the PyPulseq conversion as well.
+
 ### Fixed
 
+- **Triggers and digital outputs now extend their block.**
+  `make_trigger` and `make_digital_output_pulse` return a new `Trigger`
+  event instead of a `Delay`. Its duration is `delay + duration`, as in
+  PyPulseq; before, only the delay counted, so `calc_duration`, `to_mr0` and
+  the written file could make such blocks too short.
 - `pp.round()` with a Python `float` argument recursed infinitely.
 
 ## [1.3.0]
