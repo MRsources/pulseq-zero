@@ -121,7 +121,7 @@ The [demo/](demo/) workspace uses exactly this pattern: [demo/write_tse.py](demo
 
 ### Application
 
-- **Export a `.seq` file and plot** (goes through PyPulseq under the hood; a one-off translation warning is emitted so you notice if it fires inside a hot loop; `seq.plot()` needs `matplotlib`):
+- **Export a `.seq` file and plot** (`seq.write()` uses pulseq-zero's own writer; `seq.plot()` goes through PyPulseq, emits a one-off translation warning so you notice if it fires inside a hot loop, and needs `matplotlib`):
   ```python
   seq = my_gre_seq(20e-3, 4e-3)
   seq.plot()
@@ -193,14 +193,14 @@ Both optimization demos download the brain phantom of MR-zero (180 kB) to `demo/
 
 Good to know:
 
-- **Tests.** `uv run --group dev pytest` runs the suite in [tests/](tests/) — under a minute, nothing downloaded. It asks the three questions a user of the adapter has: the `.seq` file written through pulseq-zero is byte-identical to the one PyPulseq writes, `seq.to_mr0()` simulates the same signal as writing that file and importing it into MR-zero, and derivatives reach every parameter documented as differentiable and agree with a finite difference of the same loss. It runs over ten sequences, six of them **unmodified** upstream PyPulseq examples (`write_gre`, `write_haste`, `write_radial_gre`, `write_ute`, `write_epi_se_rs`, `write_tse`) executed against either module through the `sys.modules` redirect. See [tests/README.md](tests/README.md). If running `pytest` directly is blocked (e.g. by Windows Application Control), run it as a module: `uv run --group dev python -m pytest`.
+- **Tests.** `uv run --group dev pytest` runs the suite in [tests/](tests/) — under a minute, nothing downloaded. It asks the three questions a user of the adapter has: the `.seq` file written through pulseq-zero is byte-identical to the one PyPulseq writes, `seq.to_mr0()` simulates the same signal as writing that file and importing it into MR-zero, and derivatives reach every parameter documented as differentiable and agree with a finite difference of the same loss. It runs over eleven sequences, six of them **unmodified** upstream PyPulseq examples (`write_gre`, `write_haste`, `write_radial_gre`, `write_ute`, `write_epi_se_rs`, `write_tse`) executed against either module through the `sys.modules` redirect. See [tests/README.md](tests/README.md). If running `pytest` directly is blocked (e.g. by Windows Application Control), run it as a module: `uv run --group dev python -m pytest`.
 - **Adapter completeness probe.** [demo/test_pypulseq_sequence_all_funcs.py](demo/test_pypulseq_sequence_all_funcs.py) exercises every entry point in the coverage table below and prints a side-by-side support matrix. It answers "is it there", the test suite answers "is it right".
 - **CI** ([.github/workflows/tests.yml](.github/workflows/tests.yml)) runs both on every push and pull request. No linter.
 - **The demos are the remaining acceptance gate.** `demo/main.py` must complete 30 Adam iterations with non-NaN data loss and monotonically-decreasing SAR; `demo/quickstart.py` must converge to the target TE.
 - **PyTorch CUDA pin.** [demo/pyproject.toml](demo/pyproject.toml) references the CUDA 12.6 wheel index (`download.pytorch.org/whl/cu126`). Swap that index URL (or remove it) if you're on CPU-only or a different CUDA version.
 - **Headless plotting.** `seq.plot()` forwards to pypulseq's plot and expects an interactive matplotlib backend. Export `MPLBACKEND=Agg` to run headless (Agg will render but not show — useful for CI-style runs).
 - **Falling back to plain pip.** If you'd rather skip uv, `pip install --editable .` from the root still works and pulls in the runtime deps. Install `torch` from the [PyTorch index](https://pytorch.org/get-started/locally/) first if you need a specific CUDA/CPU build, and add `pytest` and `matplotlib` for the tests.
-- **Warnings are single-fire.** `seq.to_pypulseq()` (and `seq.write()` / `seq.plot()` / other forwarders) emit a `UserWarning` the *first* time they run from a given call site, then stay quiet — Python's default warning filter dedupes by `(message, module, lineno)`. If the warning fires inside an optimization loop, move the call out of the loop.
+- **Warnings are single-fire.** `seq.to_pypulseq()` (and `seq.plot()` / other forwarders) emit a `UserWarning` the *first* time they run from a given call site, then stay quiet — Python's default warning filter dedupes by `(message, module, lineno)`. If the warning fires inside an optimization loop, move the call out of the loop.
 
 
 ## 4. API
@@ -233,8 +233,8 @@ See [MATH.md](MATH.md) for the full set of differentiable math helpers, includin
 
 Every `pulseqzero.Sequence` supports both paths unconditionally:
 
-- `mr0_seq = seq.to_mr0()` — build an `MRzeroCore.Sequence` for PDG simulation / optimization. Rebuild the sequence from the current parameters in every iteration and convert it: the conversion of the last call with the same block layout is reused, and only blocks that changed or hold tensors are converted again. `seq.to_mr0(cached=False)` converts from scratch. Keep `seq.check_timing()` out of the loop, like `write()` it translates the whole sequence through PyPulseq.
-- `seq.write("out.seq")` — translate the internal event graph through PyPulseq and emit a `.seq` file. A one-time `warnings.warn` is raised per call so you notice if it fires inside a hot loop (move it out of the optimizer).
+- `mr0_seq = seq.to_mr0()` — build an `MRzeroCore.Sequence` for PDG simulation / optimization. Rebuild the sequence from the current parameters in every iteration and convert it: the conversion of the last call with the same block layout is reused, and only blocks that changed or hold tensors are converted again. `seq.to_mr0(cached=False)` converts from scratch. Keep `seq.check_timing()` out of the loop, it translates the whole sequence through PyPulseq.
+- `seq.write("out.seq")` — write a Pulseq 1.5 `.seq` file with pulseq-zero's own writer, byte-identical to what PyPulseq 1.5 writes and 10-20x faster than translating through PyPulseq. It skips the checks PyPulseq runs while building a sequence, like gradient continuity; use `seq.check_timing()` to check the timing. `seq.write("out.seq", use_installed_pypulseq_export=True)` translates through the installed PyPulseq and uses its writer instead.
 
 If you need a native PyPulseq `Sequence` for a one-off exotic call, `seq.to_pypulseq()` is the explicit escape hatch.
 

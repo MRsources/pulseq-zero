@@ -167,6 +167,19 @@ def build_extensions(pp, flip_deg=15.0, TE=10e-3, TR=30e-3, n=16, fov=0.2):
     return seq
 
 
+def soft_delay_values(seq) -> dict[str, float] | None:
+    """The soft delay inputs that give every soft delay its default duration,
+    for ``mr0.Sequence.import_file(soft_delays=...)``: older MR-zero versions
+    refuse to import a sequence with soft delays without them."""
+    values = {
+        ev.hint: float((ev.default_duration - ev.offset) * ev.factor)
+        for block in seq.blocks
+        for ev in block
+        if type(ev).__name__ == "SoftDelay"
+    }
+    return values or None
+
+
 def _example(script):
     def builder(pp):
         return build(script, pp)
