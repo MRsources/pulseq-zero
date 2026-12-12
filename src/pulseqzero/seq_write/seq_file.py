@@ -6,6 +6,8 @@ from .rf_pulse import SeqFileRfPulse
 from .gradient import SeqFileTrap, SeqFileArbGrad
 from .adc import SeqFileAdc
 from .soft_delay import SeqFileSoftDelay
+from .label import SeqFileLabel
+from .trigger import SeqFileTrigger
 from ..wrapper import _n
 from ..events import (
     RfPulse,
@@ -14,6 +16,7 @@ from ..events import (
     ExtTrapGrad,
     Adc,
     Delay,
+    Trigger,
     SoftDelay,
     Label,
 )
@@ -42,6 +45,9 @@ class SeqFile:
         self.adc_lib = common.Library()
         self.shape_lib = common.Library()
         self.soft_delay_lib = common.Library()
+        self.trigger_lib = common.Library()
+        self.label_set_lib = common.Library()
+        self.label_inc_lib = common.Library()
         # Rows (type_id, ref, next_id) of [EXTENSIONS], see _insert_extensions
         self.extension_lib = common.Library()
         # Extension type ids, numbered in order of first use
@@ -106,13 +112,12 @@ class SeqFile:
                     adc_id = self.adc_lib.insert(adc)
                     duration = max(duration, adc.duration)
                 elif t is Delay:
-                    # A plain delay only extends the block; triggers and digital
-                    # outputs (also Delay events) are written as extensions
-                    if event._pp_event.type != "delay":
-                        raise NotImplementedError(
-                            f"Writing {event._pp_event.type} events is not implemented yet"
-                        )
                     duration = max(duration, float(_n(event.delay)))
+                elif t is Trigger:
+                    trigger = SeqFileTrigger.from_event(event)
+                    ref = self.trigger_lib.insert(trigger)
+                    extensions.append((self._extension_type("TRIGGERS"), ref))
+                    duration = max(duration, trigger.duration)
                 elif t is SoftDelay:
                     delay = SeqFileSoftDelay.from_event(event, soft_delay_hints)
                     ref = self.soft_delay_lib.insert(delay)
@@ -120,9 +125,10 @@ class SeqFile:
                     soft_delays += 1
                     duration = max(duration, delay.duration)
                 elif t is Label:
-                    raise RuntimeError(
-                        "pulseq-zero currently has no full Label support"
-                    )
+                    label = SeqFileLabel.from_event(event)
+                    lib = self.label_inc_lib if label.inc else self.label_set_lib
+                    ref = lib.insert(label)
+                    extensions.append((self._extension_type(label.extension), ref))
                 else:
                     raise ValueError(f"Unknown event type {t.__name__}")
 
@@ -268,6 +274,28 @@ class SeqFile:
             for idx, (type_id, ref, next_id) in self.extension_lib.items():
                 out += [f"{idx:.0f} {type_id:.0f} {ref:.0f} {next_id:.0f}\n"]
             out += ["\n"]
+
+        if len(self.trigger_lib) > 0:
+            out += [
+                "# Extension specification for digital output and input triggers:\n"
+                "# id type channel delay (us) duration (us)\n"
+                f"extension TRIGGERS {self.extension_types['TRIGGERS']}\n"
+            ]
+            for idx, trigger in self.trigger_lib.items():
+                out += [f"{idx:.0f} {trigger.render()}\n"]
+            out += ["\n"]
+
+        # pypulseq uses the LABELSET header for both label extensions
+        for name, lib in [("LABELSET", self.label_set_lib), ("LABELINC", self.label_inc_lib)]:
+            if len(lib) > 0:
+                out += [
+                    "# Extension specification for setting labels:\n"
+                    "# id set labelstring\n"
+                    f"extension {name} {self.extension_types[name]}\n"
+                ]
+                for idx, label in lib.items():
+                    out += [f"{idx:.0f} {label.render()}\n"]
+                out += ["\n"]
 
         if len(self.soft_delay_lib) > 0:
             out += [

@@ -134,6 +134,39 @@ def build_sinc_gre(pp, flip_deg=20.0, TE=8e-3, TR=25e-3, n=16, fov=0.2, slice_th
     return seq
 
 
+def build_extensions(pp, flip_deg=15.0, TE=10e-3, TR=30e-3, n=16, fov=0.2):
+    """GRE with every extension: labels, soft delays, triggers and outputs.
+
+    The digital output has a delay and lasts longer than anything else in its
+    block, so it sets the block duration. The soft delays use integer factors:
+    pypulseq writes the factor rounded to an integer.
+    """
+    system = pp.Opts(**SYSTEM)
+    seq = pp.Sequence(system=system)
+    rf = pp.make_block_pulse(
+        flip_angle=flip_deg * np.pi / 180, duration=1e-3, system=system,
+        use="excitation",
+    )
+    gx = pp.make_trapezoid(channel="x", flat_area=n / fov, flat_time=2e-3, system=system)
+    adc = pp.make_adc(num_samples=n, duration=gx.flat_time, delay=gx.rise_time, system=system)
+    gx_pre = pp.make_trapezoid(channel="x", area=-gx.area / 2, duration=1e-3, system=system)
+    output = pp.make_digital_output_pulse(channel="osc0", delay=1e-3, duration=2e-3, system=system)
+    trigger = pp.make_trigger(channel="physio1", duration=1e-3, system=system)
+
+    seq.add_block(trigger)
+    for i in range(n):
+        seq.add_block(rf, output)
+        gy = pp.make_trapezoid(channel="y", area=(i - n / 2) / fov, duration=1e-3, system=system)
+        seq.add_block(gx_pre, gy, pp.make_label(label="LIN", type="SET", value=i))
+        seq.add_block(pp.make_soft_delay("TE", offset=-4e-3, factor=1.0, default_duration=TE - 4e-3))
+        seq.add_block(gx, adc, pp.make_label(label="AVG", type="INC", value=1),
+                      pp.make_label(label="NAV", type="SET", value=0))
+        seq.add_block(pp.make_soft_delay("TR", offset=-10e-3, factor=2.0, default_duration=TR - TE - 6e-3))
+
+    seq.set_definition("FOV", [fov, fov, 8e-3])
+    return seq
+
+
 def _example(script):
     def builder(pp):
         return build(script, pp)
@@ -148,6 +181,7 @@ LOCAL = {
     "se": build_se,
     "epi": build_epi,
     "sinc_gre": build_sinc_gre,
+    "extensions": build_extensions,
 }
 
 #: The unmodified upstream PyPulseq examples.
