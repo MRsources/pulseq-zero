@@ -23,7 +23,7 @@ import torch
 import MRzeroCore as mr0
 
 from . import calc_duration
-from .events import Adc, Delay, SoftDelay, RfPulse, TrapGrad, ExtTrapGrad, ArbitraryGrad
+from .events import Adc, Delay, SoftDelay, Trigger, RfPulse, TrapGrad, ExtTrapGrad, ArbitraryGrad
 from .seq_convert import TmpPulse, TmpSpoiler, TmpAdc, integrate, integrate_pulse
 
 
@@ -35,6 +35,7 @@ from .seq_convert import TmpPulse, TmpSpoiler, TmpAdc, integrate, integrate_puls
 @dataclass
 class Block:
     delay: Delay | SoftDelay | None
+    trigger: Trigger | None  # not simulated, but it can extend the block
     rf: RfPulse | None
     adc: Adc | None
     grad_x: TrapGrad | ExtTrapGrad | ArbitraryGrad | None
@@ -50,7 +51,7 @@ class Block:
 
     @property
     def duration(self):
-        return calc_duration(self.delay, self.rf, self.adc, *self.grads)
+        return calc_duration(self.delay, self.trigger, self.rf, self.adc, *self.grads)
 
     @property
     def layout(self) -> tuple:
@@ -89,6 +90,7 @@ def read_block(events, sample_counts: tuple[int, int, int]) -> Block:
 
     block = Block(
         delay=parts.get("delay"),
+        trigger=parts.get("trigger"),
         rf=parts.get("rf"),
         adc=parts.get("adc"),
         grad_x=parts.get("grad_x"),
@@ -111,7 +113,9 @@ def read_block(events, sample_counts: tuple[int, int, int]) -> Block:
     return block
 
 
-_PART_NAMES = {Delay: "delay", SoftDelay: "delay", RfPulse: "rf", Adc: "adc"}
+_PART_NAMES = {
+    Delay: "delay", SoftDelay: "delay", Trigger: "trigger", RfPulse: "rf", Adc: "adc"
+}
 
 
 def _freeze(value):

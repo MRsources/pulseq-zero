@@ -1,5 +1,5 @@
 from typing import Optional
-from ..events import Delay, Scalar, Array, Label, SoftDelay, Adc
+from ..events import Delay, Scalar, Array, Label, SoftDelay, Adc, Trigger
 from . import _n
 import pypulseq as pp
 from pypulseq import Opts, get_supported_labels
@@ -14,10 +14,12 @@ def make_trigger(
     delay: Scalar = 0.0,
     duration: float = 0.0,
     system: Optional[Opts] = None,
-) -> Delay:
-    return Delay(
-        delay=delay, _pp_event=pp.make_trigger(channel, _n(delay), duration, system)
-    )
+) -> Trigger:
+    if channel not in ["physio1", "physio2"]:
+        raise ValueError(
+            f"Channel {channel} is invalid. Must be one of 'physio1' or 'physio2'."
+        )
+    return Trigger("trigger", channel, delay, _min_trigger_duration(duration, system))
 
 
 def make_digital_output_pulse(
@@ -25,11 +27,20 @@ def make_digital_output_pulse(
     delay: Scalar = 0.0,
     duration: float = 4e-3,
     system: Optional[Opts] = None,
-) -> Delay:
-    return Delay(
-        delay=delay,
-        _pp_event=pp.make_digital_output_pulse(channel, _n(delay), duration, system),
-    )
+) -> Trigger:
+    if channel not in ["osc0", "osc1", "ext1"]:
+        raise ValueError(
+            f"Channel {channel} is invalid. Must be one of 'osc0','osc1', or 'ext1'."
+        )
+    return Trigger("output", channel, delay, _min_trigger_duration(duration, system))
+
+
+def _min_trigger_duration(duration: float, system: Optional[Opts]) -> float:
+    """Like pypulseq, triggers last at least one gradient raster time"""
+    if system is None:
+        system = Opts.default
+    duration = float(duration)
+    return system.grad_raster_time if duration <= system.grad_raster_time else duration
 
 
 def make_label(label: str, type: str, value: int) -> Label:

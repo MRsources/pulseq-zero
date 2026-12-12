@@ -20,7 +20,7 @@ import torch
 import pulseqzero
 
 from conftest import simulate
-from sequences import EXAMPLES, LOCAL
+from sequences import EXAMPLES, LOCAL, soft_delay_values
 
 #: Both routes discretize the same waveforms slightly differently, so exact
 #: agreement is not expected; anything above this is a conversion defect. The
@@ -42,7 +42,10 @@ def compare(seq, data, tmp_path, name):
     path = tmp_path / f"{name}.seq"
     seq.write(str(path))
     imported = torch.as_tensor(
-        simulate(mr0.Sequence.import_file(str(path)), data).detach()
+        simulate(
+            mr0.Sequence.import_file(str(path), soft_delays=soft_delay_values(seq)),
+            data,
+        ).detach()
     ).flatten()
 
     assert direct.numel() == imported.numel(), (

@@ -6,8 +6,8 @@ import MRzeroCore as mr0
 from pypulseq import Opts
 
 from . import calc_duration
-from .events import Adc, Delay, SoftDelay, RfPulse, TrapGrad, ExtTrapGrad, ArbitraryGrad
-from .rf_shapes import RfShape
+from .events import Adc, Delay, SoftDelay, Trigger, RfPulse, TrapGrad, ExtTrapGrad, ArbitraryGrad
+from .rf_shapes import RfShape, sample_shape
 
 # np.trapz was renamed to np.trapezoid in numpy 2.0 (np.trapz is removed in 2.4)
 _trapezoid = getattr(np, "trapezoid", None) or np.trapz
@@ -29,6 +29,7 @@ def convert(
 
     for block in pp0.blocks:
         delay = None
+        trigger = None  # not simulated, but it can extend the block
         adc = None
         rf = None
         grad_x = None
@@ -39,6 +40,9 @@ def convert(
             if isinstance(ev, (Delay, SoftDelay)):
                 assert delay is None
                 delay = ev
+            if isinstance(ev, Trigger):
+                assert trigger is None
+                trigger = ev
             if isinstance(ev, Adc):
                 assert adc is None
                 adc = ev
@@ -67,11 +71,11 @@ def convert(
             else:
                 samples = samples_onres
 
-            seq += parse_pulse(delay, rf, grad_x, grad_y, grad_z, samples)
+            seq += parse_pulse((delay, trigger), rf, grad_x, grad_y, grad_z, samples)
         elif adc:
-            seq += parse_adc(delay, adc, grad_x, grad_y, grad_z)
+            seq += parse_adc((delay, trigger), adc, grad_x, grad_y, grad_z)
         else:
-            seq += parse_spoiler(delay, grad_x, grad_y, grad_z)
+            seq += parse_spoiler((delay, trigger), grad_x, grad_y, grad_z)
 
     reps = []
     rep = []
@@ -209,7 +213,7 @@ class TmpAdc:
 
 
 def parse_pulse(
-    delay, rf, grad_x, grad_y, grad_z, samples: int
+    timing, rf, grad_x, grad_y, grad_z, samples: int
 ) -> list[TmpPulse | TmpSpoiler]:
     if rf.use == "excitation":
         use = mr0.PulseUsage.EXCIT
@@ -219,7 +223,7 @@ def parse_pulse(
         use = mr0.PulseUsage.UNDEF
 
     # time points edges of the pulse buckets which are integrated over
-    duration = calc_duration(delay, rf, grad_x, grad_y, grad_z)
+    duration = calc_duration(*timing, rf, grad_x, grad_y, grad_z)
     step = rf.shape_dur / samples
 
     # Adjusted to cover whole block
@@ -320,8 +324,8 @@ def parse_pulse(
     return events
 
 
-def parse_spoiler(delay, grad_x, grad_y, grad_z) -> tuple[TmpSpoiler]:
-    duration = calc_duration(delay, grad_x, grad_y, grad_z)
+def parse_spoiler(timing, grad_x, grad_y, grad_z) -> tuple[TmpSpoiler]:
+    duration = calc_duration(*timing, grad_x, grad_y, grad_z)
 
     def grad_area(grad, duration):
         if grad is None:
@@ -336,8 +340,8 @@ def parse_spoiler(delay, grad_x, grad_y, grad_z) -> tuple[TmpSpoiler]:
 
 
 # TODO: why does only adc have typing?
-def parse_adc(delay, adc: Adc, grad_x, grad_y, grad_z) -> tuple[TmpAdc, TmpSpoiler]:
-    duration = calc_duration(delay, adc, grad_x, grad_y, grad_z)
+def parse_adc(timing, adc: Adc, grad_x, grad_y, grad_z) -> tuple[TmpAdc, TmpSpoiler]:
+    duration = calc_duration(*timing, adc, grad_x, grad_y, grad_z)
     time = torch.cat(
         [
             torch.as_tensor(0.0).view((1,)),
@@ -470,33 +474,13 @@ def integrate_pulse(rf: RfPulse, t_start, t_end):
     return flip, phase
 
 
-@lru_cache(maxsize=256)
-def pulse_shape(shape: RfShape, shape_dur: float) -> tuple[np.ndarray, np.ndarray]:
-    """Time points (from the shape start) and amplitudes of the pulse waveform."""
-    unit_pulse = RfPulse(
-        flip_angle=1.0,
-        freq_offset=0.0,
-        phase_offset=0.0,
-        delay=0.0,
-        shape_dur=shape_dur,
-        center=0.0,
-        ringdown_time=0.0,
-        use="undefined",
-        shim_array=None,
-        freq_ppm=0.0,
-        phase_ppm=0.0,
-        waveform=shape,
-    )
-    pp_rf = unit_pulse.to_pulseq(Opts.default)
-    return np.asarray(pp_rf.t), np.asarray(pp_rf.signal)
-
-
 @lru_cache(maxsize=4096)
 def pulse_fraction(
     shape: RfShape, shape_dur: float, delay: float, t_start: float, t_end: float
 ) -> float:
     """Fraction of the pulse area between t_start and t_end (block time)."""
-    t_rel, amp_shape = pulse_shape(shape, shape_dur)
+    # Only the area fraction is needed, any raster is fine for that
+    t_rel, amp_shape = sample_shape(shape, shape_dur, Opts.default.rf_raster_time)
     time_shape = t_rel + delay
 
     # Clamp the window to the support of the RF shape. Outside of it the RF is

@@ -205,8 +205,29 @@ class Sequence:
     ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
         return self.to_pypulseq().waveforms_and_times(*args, **kwargs)
 
-    def write(self, *args, **kwargs) -> str | None:
-        return self.to_pypulseq().write(*args, **kwargs)
+    def write(
+        self,
+        name: str,
+        create_signature: bool = True,
+        *args,
+        use_installed_pypulseq_export: bool = False,
+        **kwargs,
+    ) -> str | None:
+        if use_installed_pypulseq_export:
+            return self.to_pypulseq().write(name, create_signature, *args, **kwargs)
+
+        if len(args) > 0 or len(kwargs) > 0:
+            warn(
+                "Sequence.write() uses pulseq-zero's own .seq writer, which currently ignores "
+                f"{len(args)} positional arguments and the following named arguments: "
+                f"{list(kwargs.keys())}. "
+                "If you need those settings, set `use_installed_pypulseq_export = True` or file an issue.",
+                stacklevel=2,
+            )
+
+        from .. import seq_write
+
+        return seq_write.write(self, name, create_signature)
 
     # =========================================================================
     # PULSEQ-ZERO ADAPTER TO LIB CONVERSIONS
@@ -237,7 +258,9 @@ class Sequence:
             pp_events = [ev.to_pulseq(self.system) for ev in block]
             pp_seq.add_block(*pp_events)
         for key, value in self.definitions.items():
-            pp_seq.set_definition(key=key, value=_n(value) if not isinstance(value, str) else value)
+            pp_seq.set_definition(
+                key=key, value=_n(value) if not isinstance(value, str) else value
+            )
         return pp_seq
 
     def to_mr0(
@@ -256,8 +279,8 @@ class Sequence:
 
         off_res : bool
             If true , pulses with a frequency offset or a gradient in
-            their block get ``pulse.off_res = True``. If false (default), every RF pulse 
-            is converted as a single instantaneous pulse (``samples_* = 1``, 
+            their block get ``pulse.off_res = True``. If false (default), every RF pulse
+            is converted as a single instantaneous pulse (``samples_* = 1``,
             with a warning if other values were given) with ``pulse.off_res = False``, i.e.
             simulated as an on-resonant hard pulse.
         """
@@ -278,5 +301,9 @@ class Sequence:
             return seq
 
         if cached:
-            return seq_convert_cached.convert_cached(self, samples_offres, samples_slicesel, samples_onres)
-        return seq_convert.convert(self, samples_offres, samples_slicesel, samples_onres)
+            return seq_convert_cached.convert_cached(
+                self, samples_offres, samples_slicesel, samples_onres
+            )
+        return seq_convert.convert(
+            self, samples_offres, samples_slicesel, samples_onres
+        )

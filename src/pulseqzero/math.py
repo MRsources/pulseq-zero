@@ -1,5 +1,6 @@
 import torch
 import numpy as np
+import builtins
 import math
 from typing import overload
 
@@ -96,7 +97,7 @@ def round(x: int | float | torch.Tensor) -> int | float | torch.Tensor:
     if isinstance(x, int):
         return x
     elif isinstance(x, float):
-        return round(x)
+        return builtins.round(x)
     try:
         return Round.apply(x)
     except TypeError:
