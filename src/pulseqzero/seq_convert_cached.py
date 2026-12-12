@@ -14,7 +14,7 @@ the new sequence. Optimization loops rebuild the pulseq-zero sequence every
 iteration and usually only change a few tensors, this skips the rest.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from types import SimpleNamespace
 from typing import NamedTuple
 
@@ -23,8 +23,9 @@ import torch
 import MRzeroCore as mr0
 
 from . import calc_duration
-from .events import Adc, Delay, SoftDelay, Trigger, RfPulse, TrapGrad, ExtTrapGrad, ArbitraryGrad
+from .events import Adc, Delay, SoftDelay, Trigger, Label, RfPulse, TrapGrad, ExtTrapGrad, ArbitraryGrad
 from .seq_convert import TmpPulse, TmpSpoiler, TmpAdc, integrate, integrate_pulse
+from .seq_convert import apply_labels, new_adc_labels, write_adc_labels
 
 
 # =============================================================================
@@ -44,6 +45,8 @@ class Block:
     samples: int  # number of sub-pulses of an RF block
     content: tuple  # everything but tensor values, to detect changes
     live_fields: set[str]  # fields holding tensors, like "rf.flip_angle"
+    # Label state of the ADC, see apply_labels; set by read_blocks
+    labels: dict[str, int] = field(default_factory=dict)
 
     @property
     def grads(self):
@@ -173,7 +176,7 @@ def _event_counts(block: Block) -> list[int]:
 def new_sequence(rep_sizes: list[int]) -> mr0.Sequence:
     seq = mr0.Sequence(normalized_grads=False)
     for size in rep_sizes:
-        seq.new_rep(size)
+        seq.new_rep(size).adc_labels = new_adc_labels(size)
     return seq
 
 
@@ -184,7 +187,18 @@ def new_sequence(rep_sizes: list[int]) -> mr0.Sequence:
 
 def read_blocks(pp0, samples_offres, samples_slicesel, samples_onres) -> list[Block]:
     sample_counts = (samples_offres, samples_slicesel, samples_onres)
-    return [read_block(events, sample_counts) for events in pp0.blocks]
+    blocks = []
+    label_state = {}
+    for events in pp0.blocks:
+        block = read_block(events, sample_counts)
+        label_state = apply_labels(label_state, [ev for ev in events if type(ev) is Label])
+        if block.adc:
+            # The labels of an ADC depend on all blocks before it: part of
+            # the content, so that changes are written into the cached sequence
+            block.labels = label_state
+            block.content += (tuple(sorted(label_state.items())),)
+        blocks.append(block)
+    return blocks
 
 
 @dataclass
@@ -226,13 +240,19 @@ def convert_cached(
 
     # Write everything that depends on tensors again, this time with gradients
     seq = cached.seq.clone()
+    # Repetition.clone() of MR-zero does not copy the labels. Instead of
+    # cloning them, both share the tensors: they are complete already and
+    # don't depend on tensors, so they are not written below, and write_block
+    # replaces them in the cached sequence instead of modifying them
+    for rep, cached_rep in zip(seq, cached.seq):
+        rep.adc_labels = dict(cached_rep.adc_labels)
     for block, slots in zip(blocks, cached.block_slots):
         if not block.live_fields:
             continue
         if block.live_fields <= ROTATION_FIELDS:
             write_rotations(seq, slots, block)
         else:
-            write_block(seq, slots, block)
+            write_block(seq, slots, block, labels=False)
     return seq
 
 
@@ -251,7 +271,9 @@ ROTATION_FIELDS = {
 # =============================================================================
 
 
-def write_block(seq: mr0.Sequence, slots: list[Slot | None], block: Block):
+def write_block(
+    seq: mr0.Sequence, slots: list[Slot | None], block: Block, labels: bool = True
+):
     for slot, ev in zip(slots, parse_block(block)):
         if slot is None:
             continue
@@ -268,6 +290,8 @@ def write_block(seq: mr0.Sequence, slots: list[Slot | None], block: Block):
             rep.gradm[samples, :] = torch.as_tensor(ev.gradm)
             rep.adc_phase[samples] = torch.pi / 2 - ev.phase
             rep.adc_usage[samples] = 1
+            if labels:
+                write_adc_labels(rep, samples, ev.labels, copy=True)
 
 
 def write_rotations(seq: mr0.Sequence, slots: list[Slot | None], block: Block):
@@ -449,6 +473,6 @@ def parse_adc(block: Block) -> tuple[TmpAdc, TmpSpoiler]:
     event_time = torch.diff(time)
     gradm = torch.diff(gradm, dim=0)
     return (
-        TmpAdc(event_time[:-1], gradm[:-1, :], adc_phase(adc)),
+        TmpAdc(event_time[:-1], gradm[:-1, :], adc_phase(adc), block.labels),
         TmpSpoiler(event_time[-1], gradm[-1, 0], gradm[-1, 1], gradm[-1, 2]),
     )

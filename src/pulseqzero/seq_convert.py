@@ -6,7 +6,7 @@ import MRzeroCore as mr0
 from pypulseq import Opts
 
 from . import calc_duration
-from .events import Adc, Delay, SoftDelay, Trigger, RfPulse, TrapGrad, ExtTrapGrad, ArbitraryGrad
+from .events import Adc, Delay, SoftDelay, Trigger, Label, RfPulse, TrapGrad, ExtTrapGrad, ArbitraryGrad
 from .rf_shapes import RfShape, sample_shape
 
 # np.trapz was renamed to np.trapezoid in numpy 2.0 (np.trapz is removed in 2.4)
@@ -26,8 +26,10 @@ def convert(
     pp0, samples_offres: int, samples_slicesel: int, samples_onres: int
 ) -> mr0.Sequence:
     seq = []
+    label_state = {}
 
     for block in pp0.blocks:
+        labels = []
         delay = None
         trigger = None  # not simulated, but it can extend the block
         adc = None
@@ -43,6 +45,8 @@ def convert(
             if isinstance(ev, Trigger):
                 assert trigger is None
                 trigger = ev
+            if isinstance(ev, Label):
+                labels.append(ev)
             if isinstance(ev, Adc):
                 assert adc is None
                 adc = ev
@@ -61,6 +65,8 @@ def convert(
                     assert grad_z is None
                     grad_z = ev
 
+        label_state = apply_labels(label_state, labels)
+
         if rf:
             assert adc is None
             # Use pulse sub-samples according to the type of pulse
@@ -73,7 +79,7 @@ def convert(
 
             seq += parse_pulse((delay, trigger), rf, grad_x, grad_y, grad_z, samples)
         elif adc:
-            seq += parse_adc((delay, trigger), adc, grad_x, grad_y, grad_z)
+            seq += parse_adc((delay, trigger), adc, grad_x, grad_y, grad_z, label_state)
         else:
             seq += parse_spoiler((delay, trigger), grad_x, grad_y, grad_z)
 
@@ -95,6 +101,7 @@ def convert(
                 event_count += 1
 
         rep_out = seq.new_rep(event_count)
+        rep_out.adc_labels = new_adc_labels(event_count)
         # dtype is pinned: a flip angle given as a numpy scalar (np.deg2rad(90),
         # ubiquitous in pypulseq scripts) would otherwise make pulse.angle
         # float64 and execute_graph fail against a float32 phantom.
@@ -150,6 +157,7 @@ def convert(
                 rep_out.gradm[i : i + num, :] = torch.as_tensor(ev.gradm)
                 rep_out.adc_phase[i : i + num] = torch.pi / 2 - ev.phase
                 rep_out.adc_usage[i : i + num] = 1
+                write_adc_labels(rep_out, slice(i, i + num), ev.labels)
                 i += num
 
     seq.normalized_grads = False
@@ -201,10 +209,11 @@ class TmpSpoiler:
 
 
 class TmpAdc:
-    def __init__(self, event_time, gradm, phase) -> None:
+    def __init__(self, event_time, gradm, phase, labels: dict[str, int]) -> None:
         self.event_time = event_time
         self.gradm = gradm
         self.phase = phase
+        self.labels = labels  # label state of the ADC, see apply_labels
 
     def __repr__(self) -> str:
         from math import pi
@@ -340,7 +349,9 @@ def parse_spoiler(timing, grad_x, grad_y, grad_z) -> tuple[TmpSpoiler]:
 
 
 # TODO: why does only adc have typing?
-def parse_adc(timing, adc: Adc, grad_x, grad_y, grad_z) -> tuple[TmpAdc, TmpSpoiler]:
+def parse_adc(
+    timing, adc: Adc, grad_x, grad_y, grad_z, labels: dict[str, int]
+) -> tuple[TmpAdc, TmpSpoiler]:
     duration = calc_duration(*timing, adc, grad_x, grad_y, grad_z)
     time = torch.cat(
         [
@@ -368,7 +379,7 @@ def parse_adc(timing, adc: Adc, grad_x, grad_y, grad_z) -> tuple[TmpAdc, TmpSpoi
     )
     adc_phase = adc.phase_offset - 2 * torch.pi * adc.freq_offset * t_samples
     return (
-        TmpAdc(event_time[:-1], gradm[:-1, :], adc_phase),
+        TmpAdc(event_time[:-1], gradm[:-1, :], adc_phase, labels),
         TmpSpoiler(event_time[-1], gradm[-1, 0], gradm[-1, 1], gradm[-1, 2]),
     )
 
@@ -504,3 +515,54 @@ def pulse_fraction(
     window_area = _trapezoid(amp, time)
     full_area = _trapezoid(amp_shape, time_shape)
     return float(window_area / full_area) if full_area != 0 else 0.0
+
+
+# =============================================================================
+# Labels
+# =============================================================================
+
+# The labels that MR-zero's pulseq importer provides, as it names them. Labels
+# that only control the scanner (PMC, NOROT, NOPOS, NOSCL, ONCE, TRID) are not
+# part of it; "off" has no pulseq-zero counterpart and stays 0.
+MR0_LABELS = (
+    "acq", "avg", "eco", "ima", "lin", "nav", "noise", "off", "par",
+    "phs", "ref", "rep", "rev", "seg", "set", "slc", "sms",
+)
+
+
+def apply_labels(state: dict[str, int], labels: list[Label]) -> dict[str, int]:
+    """Label state after a block with `labels`; `state` is not modified.
+
+    Like MR-zero's pulseq importer, all SETs of a block are applied before its
+    INCs, independent of their order. The state holds MR-zero's names.
+    """
+    if not labels:
+        return state
+    state = dict(state)
+    for label in labels:
+        if not label.inc:
+            state[label.label.lower()] = int(label.value)
+    for label in labels:
+        if label.inc:
+            name = label.label.lower()
+            state[name] = state.get(name, 0) + int(label.value)
+    return state
+
+
+def new_adc_labels(event_count: int) -> dict[str, torch.Tensor]:
+    """Zeroed labels of a repetition, like MR-zero's ``Repetition.adc_labels``."""
+    return {name: torch.zeros(event_count, dtype=torch.int32) for name in MR0_LABELS}
+
+
+def write_adc_labels(
+    rep: mr0.Repetition, samples: slice, labels: dict[str, int], copy: bool = False
+):
+    """Write all labels, also the unset ones: the cached converter overwrites
+    samples that were written with an older label state.
+
+    With `copy`, the label tensors are replaced instead of modified, so that
+    sequences sharing them are not changed."""
+    for name, values in rep.adc_labels.items():
+        if copy:
+            values = rep.adc_labels[name] = values.clone()
+        values[samples] = labels.get(name, 0)
