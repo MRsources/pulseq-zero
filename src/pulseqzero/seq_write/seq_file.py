@@ -5,6 +5,7 @@ from .. import get_supported_rf_uses
 from .rf_pulse import SeqFileRfPulse
 from .gradient import SeqFileTrap, SeqFileArbGrad
 from .adc import SeqFileAdc
+from ..wrapper import _n
 from ..events import (
     RfPulse,
     TrapGrad,
@@ -46,11 +47,15 @@ class SeqFile:
 
         CHANNEL = {"x": 0, "y": 1, "z": 2}
 
-        for block in blocks:
+        total_duration = 0.0
+
+        for block_idx, block in enumerate(blocks, start=1):
             rf_id = 0
             g_id = [0, 0, 0]
             adc_id = 0
             ext = 0
+            # The block lasts as long as its longest event
+            duration = 0.0
 
             for event in block:
                 if isinstance(event, RfPulse):
@@ -58,17 +63,27 @@ class SeqFile:
                         event, system, rf_signal_cache, self.shape_lib
                     )
                     rf_id = self.rf_lib.insert(rf)
+                    duration = max(duration, rf.duration)
                 elif isinstance(event, TrapGrad):
                     trap = SeqFileTrap.from_event(event, system)
                     g_id[CHANNEL[event.channel]] = self.grad_lib.insert(trap)
+                    duration = max(duration, trap.duration)
                 elif isinstance(event, (ArbitraryGrad | ExtTrapGrad)):
                     grad = SeqFileArbGrad.from_event(event, system, self.shape_lib)
                     g_id[CHANNEL[event.channel]] = self.grad_lib.insert(grad)
+                    duration = max(duration, grad.duration)
                 elif isinstance(event, Adc):
                     adc = SeqFileAdc.from_event(event, system)
                     adc_id = self.adc_lib.insert(adc)
+                    duration = max(duration, adc.duration)
                 elif isinstance(event, Delay):
-                    raise RuntimeError("I do not know yet how to implement this")
+                    # A plain delay only extends the block; triggers and digital
+                    # outputs (also Delay events) are written as extensions
+                    if event._pp_event.type != "delay":
+                        raise NotImplementedError(
+                            f"Writing {event._pp_event.type} events is not implemented yet"
+                        )
+                    duration = max(duration, float(_n(event.delay)))
                 elif isinstance(event, SoftDelay):
                     raise RuntimeError("Todo: Implement")
                 elif isinstance(event, Label):
@@ -78,7 +93,21 @@ class SeqFile:
                 else:
                     raise ValueError(f"Unknown event type {type(event).__name__}")
 
-            self.blocks.append((rf_id, g_id[0], g_id[1], g_id[2], adc_id, ext))
+            # The duration is written in units of the block raster
+            raster = system.block_duration_raster
+            duration_units = round(duration / raster)
+            if abs(duration_units - duration / raster) > 1e-6:
+                raise ValueError(
+                    f"Block {block_idx}: duration {duration * 1e6:g} us is not "
+                    f"on the block duration raster of {raster * 1e6:g} us"
+                )
+            total_duration += duration
+
+            self.blocks.append(
+                (duration_units, rf_id, g_id[0], g_id[1], g_id[2], adc_id, ext)
+            )
+
+        self.definitions["TotalDuration"] = total_duration
 
     def render(self) -> str:
         out = []
@@ -107,7 +136,9 @@ class SeqFile:
         out += ["# Format of blocks:\n# NUM DUR RF  GX  GY  GZ  ADC  EXT\n[BLOCKS]\n"]
         # formatting of a single line = single block
         fmt = f"%{len(str(len(self.blocks)))}d %3d %3d %3d %3d %3d %2d %2d\n"
-        # TODO: implement block writing
+        for idx, row in enumerate(self.blocks, start=1):
+            out += [fmt % (idx, *row)]
+        out += ["\n"]
 
         if len(self.rf_lib) > 0:
             out += [
@@ -158,5 +189,13 @@ class SeqFile:
             for idx, adc in self.adc_lib.items():
                 out += [f"{idx:.0f} {adc.render()}\n"]
             out += ["\n"]
+
+        if len(self.shape_lib) > 0:
+            out += ["# Sequence Shapes\n[SHAPES]\n\n"]
+            for idx, shape in self.shape_lib.items():
+                samples = shape.samples
+                out += [f"shape_id {idx:.0f}\nnum_samples {len(samples):.0f}\n"]
+                out += [f"{v:.9g}\n" for v in common.compress_shape(samples).tolist()]
+                out += ["\n"]
 
         return "".join(out)

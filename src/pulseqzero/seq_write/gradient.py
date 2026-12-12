@@ -13,7 +13,7 @@ row layout and rounding of ``register_grad_event``.
 """
 
 from __future__ import annotations
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import cached_property
 import numpy as np
 from . import common
@@ -34,6 +34,8 @@ class SeqFileTrap:
     flat_time: float  # s
     fall_time: float  # s
     delay: float  # s
+    # Contribution to the block duration [s], not part of the row
+    duration: float = field(compare=False, repr=False)
 
     @classmethod
     def from_event(cls, trap: TrapGrad, system: Opts) -> SeqFileTrap:
@@ -42,13 +44,16 @@ class SeqFileTrap:
         fall_time = _r(_n(trap.fall_time), raster)
         # pypulseq's make_trapezoid: a missing ramp takes the other one
         rise_time, fall_time = rise_time or fall_time, fall_time or rise_time
+        flat_time = _r(_n(trap.flat_time), raster)
+        delay = _r(_n(trap.delay), raster)
 
         return cls(
             amplitude=common.round_sig(_n(trap.amplitude), 6),
             rise_time=round(rise_time, 6),
-            flat_time=round(_r(_n(trap.flat_time), raster), 6),
+            flat_time=round(flat_time, 6),
             fall_time=round(fall_time, 6),
-            delay=round(_r(_n(trap.delay), raster), 6),
+            delay=round(delay, 6),
+            duration=delay + rise_time + flat_time + fall_time,
         )
 
     def render(self) -> str:
@@ -104,6 +109,8 @@ class SeqFileArbGrad:
     amp_id: int
     time_id: int  # 0: default timing, -1: half raster (oversampling)
     delay: float  # s
+    # Contribution to the block duration [s], not part of the row
+    duration: float = field(compare=False, repr=False)
 
     @classmethod
     def from_event(
@@ -152,6 +159,8 @@ class SeqFileArbGrad:
             amp_id=amp_id,
             time_id=time_id,
             delay=round(delay, 6),
+            # The last sample time, ceiled to the raster
+            duration=delay + np.ceil(sample_times[-1] / raster - 1e-10) * raster,
         )
 
     def render(self) -> str:

@@ -62,6 +62,13 @@ class CachedRfSignal:
         return self._samples[0]
 
     @cached_property
+    def shape_dur(self) -> float:
+        """Duration of the sampled shape [s], as pypulseq defines it"""
+        # Block pulses are sampled at start and end, all others at the centers
+        # of their dwell times, so the first sample is 0 or half a dwell time
+        return float(self.sample_times[0] + self.sample_times[-1])
+
+    @cached_property
     def has_default_time_shape(self) -> bool:
         """Samples at (i + 0.5) * rf_raster: written as time_shape_id 0"""
         raster = self.system.rf_raster_time
@@ -163,6 +170,8 @@ class SeqFileRfPulse:
     freq_offset: float  # Hz
     phase_offset: float  # rad
     use: str  # initial of the use
+    # Contribution to the block duration [s], not part of the row
+    duration: float = field(compare=False, repr=False)
 
     @classmethod
     def from_event(
@@ -190,6 +199,8 @@ class SeqFileRfPulse:
         else:
             time_id = shape_lib.insert(SeqFileRfTimeShape(signal))
 
+        delay = _r(_n(pulse.delay), raster)
+
         r = common.round_sig
         return cls(
             amplitude=r(abs(scale) * signal.peak, 6),
@@ -197,12 +208,13 @@ class SeqFileRfPulse:
             phase_id=shape_lib.insert(SeqFilePhaseShape(signal, negate=scale < 0)),
             time_id=time_id,
             center=r(_n(pulse.center), 6),
-            delay=r(_r(_n(pulse.delay), raster), 6),
+            delay=r(delay, 6),
             freq_ppm=r(_n(pulse.freq_ppm), 6),
             phase_ppm=r(_n(pulse.phase_ppm), 6),
             freq_offset=r(_n(pulse.freq_offset), 6),
             phase_offset=r(_n(pulse.phase_offset), 6),
             use=(pulse.use or "undefined")[0],
+            duration=delay + signal.shape_dur + system.rf_ringdown_time,
         )
 
     def render(self) -> str:

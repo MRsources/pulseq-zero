@@ -22,8 +22,7 @@ def get_definitions(seq: Sequence) -> dict:
     for key, value in seq.definitions.items():
         defs[key] = value if isinstance(value, str) else _n(value)
 
-    defs["TotalDuration"] = seq.duration()[0]
-
+    # TotalDuration is added by SeqFile, as the sum of the block durations
     return defs
 
 
@@ -49,6 +48,37 @@ def round_sig_array(x: np.ndarray, digits: int) -> np.ndarray:
     x = np.asarray(x, dtype=np.float64)
     scale = 10.0 ** (digits - np.ceil(np.log10(np.abs(x) + 1e-12)))
     return np.round(x * scale) / scale
+
+
+def compress_shape(samples: np.ndarray) -> np.ndarray:
+    """Run-length compression of the derivative, like pypulseq 1.5's
+    ``compress_shape``. Returns the data to write after ``num_samples``: the
+    samples themselves if compression would not make them shorter.
+
+    The derivative is quantized to 1e-7, with the quantization error fed back
+    so it does not accumulate. Runs of equal values ``v`` of length ``n > 1``
+    are written as ``v v n-2``.
+    """
+    samples = np.asarray(samples, dtype=np.float64)
+    if not np.all(np.isfinite(samples)):
+        raise ValueError("Cannot compress a shape with non-finite samples")
+    if len(samples) <= 4:  # short shapes are never compressed
+        return samples
+
+    quant_factor = 1e-7
+    scaled = samples / quant_factor
+    datq = np.round(np.concatenate((scaled[:1], np.diff(scaled))))
+    qerr = scaled - np.cumsum(datq)
+    datd = datq + np.concatenate(([0], np.diff(np.round(qerr))))
+
+    starts = np.concatenate(([0], np.flatnonzero(datd[1:] != datd[:-1]) + 1))
+    lengths = np.diff(np.concatenate((starts, [len(datd)])))
+    is_run = lengths > 1
+    repeats = 1 + 2 * is_run
+    compressed = np.repeat(datd[starts] * quant_factor, repeats)
+    compressed[(np.cumsum(repeats) - 1)[is_run]] = lengths[is_run] - 2
+
+    return compressed if len(compressed) < len(samples) else samples
 
 
 T = TypeVar("T", bound=Hashable)

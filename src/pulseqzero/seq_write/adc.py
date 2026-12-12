@@ -6,7 +6,7 @@ time of ``make_adc`` and the row layout and rounding of ``register_adc_event``.
 """
 
 from __future__ import annotations
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from . import common
 from ..wrapper import _n, _r
 from ..events import Adc
@@ -28,23 +28,27 @@ class SeqFileAdc:
     freq_offset: float  # Hz
     phase_offset: float  # rad
     phase_id: int  # phase modulation shape, 0: none
+    # Contribution to the block duration [s], not part of the row
+    duration: float = field(compare=False, repr=False)
 
     @classmethod
     def from_event(cls, adc: Adc, system: Opts) -> SeqFileAdc:
         # pypulseq rasters the ADC delay to the RF raster, the dwell to the ADC
         # raster, and moves the ADC to the end of the dead time if it is earlier
         delay = max(_r(_n(adc.delay), system.rf_raster_time), system.adc_dead_time)
+        dwell = _r(_n(adc.dwell), system.adc_raster_time)
         r = common.round_sig
 
         return cls(
             num_samples=int(adc.num_samples),
-            dwell=round(_r(_n(adc.dwell), system.adc_raster_time), 9),
+            dwell=round(dwell, 9),
             delay=round(delay, 6),
             freq_ppm=r(_n(adc.freq_ppm), 6),
             phase_ppm=r(_n(adc.phase_ppm), 6),
             freq_offset=r(_n(adc.freq_offset), 6),
             phase_offset=r(_n(adc.phase_offset), 6),
             phase_id=0,  # pulseq-zero does not support phase modulation yet
+            duration=delay + adc.num_samples * dwell + system.adc_dead_time,
         )
 
     def render(self) -> str:
