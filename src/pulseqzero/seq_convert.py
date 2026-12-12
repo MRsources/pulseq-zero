@@ -7,7 +7,7 @@ from pypulseq import Opts
 
 from . import calc_duration
 from .events import Adc, Delay, SoftDelay, RfPulse, TrapGrad, ExtTrapGrad, ArbitraryGrad
-from .rf_shapes import RfShape
+from .rf_shapes import RfShape, sample_shape
 
 # np.trapz was renamed to np.trapezoid in numpy 2.0 (np.trapz is removed in 2.4)
 _trapezoid = getattr(np, "trapezoid", None) or np.trapz
@@ -470,33 +470,13 @@ def integrate_pulse(rf: RfPulse, t_start, t_end):
     return flip, phase
 
 
-@lru_cache(maxsize=256)
-def pulse_shape(shape: RfShape, shape_dur: float) -> tuple[np.ndarray, np.ndarray]:
-    """Time points (from the shape start) and amplitudes of the pulse waveform."""
-    unit_pulse = RfPulse(
-        flip_angle=1.0,
-        freq_offset=0.0,
-        phase_offset=0.0,
-        delay=0.0,
-        shape_dur=shape_dur,
-        center=0.0,
-        ringdown_time=0.0,
-        use="undefined",
-        shim_array=None,
-        freq_ppm=0.0,
-        phase_ppm=0.0,
-        waveform=shape,
-    )
-    pp_rf = unit_pulse.to_pulseq(Opts.default)
-    return np.asarray(pp_rf.t), np.asarray(pp_rf.signal)
-
-
 @lru_cache(maxsize=4096)
 def pulse_fraction(
     shape: RfShape, shape_dur: float, delay: float, t_start: float, t_end: float
 ) -> float:
     """Fraction of the pulse area between t_start and t_end (block time)."""
-    t_rel, amp_shape = pulse_shape(shape, shape_dur)
+    # Only the area fraction is needed, any raster is fine for that
+    t_rel, amp_shape = sample_shape(shape, shape_dur, Opts.default.rf_raster_time)
     time_shape = t_rel + delay
 
     # Clamp the window to the support of the RF shape. Outside of it the RF is

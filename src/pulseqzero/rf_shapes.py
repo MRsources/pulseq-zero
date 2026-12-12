@@ -4,15 +4,18 @@ An `RfPulse` stores the parameters its waveform is generated from in
 `rf.waveform` instead of the waveform itself (not `rf.shape`, which numpy and
 user code read as an array shape). The shape classes are frozen dataclasses:
 they compare by value and can be used as keys of cached functions, so
-`to_mr0()` generates each distinct waveform once (see `seq_convert.pulse_shape`).
+everything that needs the samples generates each distinct waveform once
+(see `sample_shape`).
 
-`to_pulseq` builds the matching pypulseq pulse for writing, plotting etc. The
+`sample` generates the waveform without pypulseq, matching pypulseq 1.5.0
+(post2). `to_pulseq` builds the matching pypulseq pulse for plotting etc. The
 time-dependent and differentiable parameters (flip angle, delay, duration,
 offsets) are taken from the `RfPulse`, not from the shape.
 """
 
 from __future__ import annotations
 from dataclasses import dataclass
+from functools import lru_cache
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
 import inspect as _inspect
@@ -53,6 +56,12 @@ _NO_GRADIENT = dict(max_grad=0.0, max_slew=0.0, return_gz=False, slice_thickness
 
 @dataclass(frozen=True)
 class BlockShape:
+    def sample(self, duration: float, rf_raster: float) -> tuple[np.ndarray, np.ndarray]:
+        # pypulseq 1.5: only two samples, at the start and the end of the pulse
+        n_samples = round(duration / rf_raster)
+        times = np.array([0, n_samples]) * rf_raster
+        return times, np.full(2, 1 / duration)
+
     def to_pulseq(self, rf: RfPulse, system: Opts) -> SimpleNamespace:
         return pp.make_block_pulse(
             duration=_r(_n(rf.shape_dur), system.rf_raster_time),
@@ -69,6 +78,14 @@ class GaussShape:
     center_pos: float
     dwell: float
     time_bw_product: float
+
+    def sample(self, duration: float, rf_raster: float) -> tuple[np.ndarray, np.ndarray]:
+        bandwidth = self.bandwidth or self.time_bw_product / duration
+        return _sample_windowed(
+            lambda tt: np.exp(-np.pi * np.square(bandwidth * tt)),
+            duration, _r(self.dwell, rf_raster) or rf_raster,
+            self.center_pos, self.apodization,
+        )
 
     def to_pulseq(self, rf: RfPulse, system: Opts) -> SimpleNamespace:
         return pp.make_gauss_pulse(
@@ -90,6 +107,14 @@ class SincShape:
     dwell: float
     time_bw_product: float
 
+    def sample(self, duration: float, rf_raster: float) -> tuple[np.ndarray, np.ndarray]:
+        bandwidth = self.time_bw_product / duration
+        return _sample_windowed(
+            lambda tt: np.sinc(bandwidth * tt),
+            duration, _r(self.dwell, rf_raster) or rf_raster,
+            self.center_pos, self.apodization,
+        )
+
     def to_pulseq(self, rf: RfPulse, system: Opts) -> SimpleNamespace:
         return pp.make_sinc_pulse(
             apodization=self.apodization,
@@ -108,6 +133,13 @@ class ArbitraryShape:
     dwell: float
     center: float
 
+    def sample(self, duration: float, rf_raster: float) -> tuple[np.ndarray, np.ndarray]:
+        # The duration is given by the samples, the argument is ignored
+        dwell = _r(self.dwell, rf_raster) or rf_raster
+        signal = np.asarray(self.signal)
+        times = (np.arange(1, len(signal) + 1) - 0.5) * dwell
+        return times, signal
+
     def to_pulseq(self, rf: RfPulse, system: Opts) -> SimpleNamespace:
         return pp.make_arbitrary_rf(
             signal=np.asarray(self.signal),
@@ -121,4 +153,52 @@ class ArbitraryShape:
         )
 
 
+def _sample_windowed(
+    kernel, duration: float, dwell: float, center_pos: float, apodization: float
+) -> tuple[np.ndarray, np.ndarray]:
+    """Gauss and sinc pulses of pypulseq 1.5: an apodized kernel, sampled at
+    the dwell centers and normalized to a flip angle of 2*pi."""
+    n_samples = round(duration / dwell)
+    times = (np.arange(1, n_samples + 1) - 0.5) * dwell
+    tt = times - duration * center_pos
+    window = 1 - apodization + apodization * np.cos(2 * np.pi * tt / duration)
+    signal = window * kernel(tt)
+    flip = np.sum(signal) * dwell * 2 * np.pi
+    signal = signal * (2 * np.pi) / flip
+    # pypulseq replaces -0.0 with 0.0, adding 0.0 does the same
+    return times, signal + 0.0
+
+
 RfShape = BlockShape | GaussShape | SincShape | ArbitraryShape
+
+
+@lru_cache(maxsize=256)
+def sample_shape(
+    shape: RfShape, duration: float, rf_raster: float
+) -> tuple[np.ndarray, np.ndarray]:
+    """Sample times and amplitudes of an RF shape, cached for all users (e.g.
+    `to_mr0()`).
+
+    The samples only depend on the shape parameters, the shape duration and the
+    RF raster - not on the flip angle, delay or offsets of a pulse - so these
+    are the arguments and the cache key. Block, gauss and sinc shapes are
+    sampled for a flip angle of 2*pi, which normalizes their integral to 1;
+    scale by ``flip_angle / (2 * pi)`` to get the pulse. Arbitrary shapes keep
+    their absolute samples (they ignore the flip angle, see `ArbitraryShape`).
+
+    Returns
+    -------
+    times : np.ndarray
+        Sample times [s], relative to the shape start (without delay)
+    signal : np.ndarray
+        Samples [Hz], real (complex only for complex arbitrary shapes)
+
+    Both arrays are shared by all callers through the cache and read-only.
+    The duration is rastered first, like `to_pulseq` does.
+    """
+    times, signal = shape.sample(_r(float(duration), rf_raster), rf_raster)
+    times = np.array(times, dtype=np.float64)
+    signal = np.array(signal)
+    times.flags.writeable = False
+    signal.flags.writeable = False
+    return times, signal
