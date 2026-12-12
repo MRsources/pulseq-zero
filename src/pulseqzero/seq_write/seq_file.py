@@ -5,6 +5,7 @@ from .. import get_supported_rf_uses
 from .rf_pulse import SeqFileRfPulse
 from .gradient import SeqFileTrap, SeqFileArbGrad
 from .adc import SeqFileAdc
+from .soft_delay import SeqFileSoftDelay
 from ..wrapper import _n
 from ..events import (
     RfPulse,
@@ -40,6 +41,13 @@ class SeqFile:
         self.grad_lib = common.Library()
         self.adc_lib = common.Library()
         self.shape_lib = common.Library()
+        self.soft_delay_lib = common.Library()
+        # Rows (type_id, ref, next_id) of [EXTENSIONS], see _insert_extensions
+        self.extension_lib = common.Library()
+        # Extension type ids, numbered in order of first use
+        self.extension_types: dict[str, int] = {}
+        # Each soft delay hint gets one numID
+        soft_delay_hints: dict[str, int] = {}
 
         # Computed signal waveforms are cached properties on the objects.
         # To re-use the computations we canonicalize rf signals with this cache.
@@ -53,7 +61,9 @@ class SeqFile:
             rf_id = 0
             g_id = [0, 0, 0]
             adc_id = 0
-            ext = 0
+            # (type_id, ref) of all extensions in this block
+            extensions = []
+            soft_delays = 0
             # The block lasts as long as its longest event
             duration = 0.0
 
@@ -85,13 +95,34 @@ class SeqFile:
                         )
                     duration = max(duration, float(_n(event.delay)))
                 elif isinstance(event, SoftDelay):
-                    raise RuntimeError("Todo: Implement")
+                    delay = SeqFileSoftDelay.from_event(event, soft_delay_hints)
+                    ref = self.soft_delay_lib.insert(delay)
+                    extensions.append((self._extension_type("DELAYS"), ref))
+                    soft_delays += 1
+                    duration = max(duration, delay.duration)
                 elif isinstance(event, Label):
                     raise RuntimeError(
                         "pulseq-zero currently has no full Label support"
                     )
                 else:
                     raise ValueError(f"Unknown event type {type(event).__name__}")
+
+            if soft_delays > 0:
+                if soft_delays > 1:
+                    raise ValueError(
+                        f"Block {block_idx}: only one soft delay is allowed per block"
+                    )
+                if rf_id or any(g_id) or adc_id:
+                    raise ValueError(
+                        f"Block {block_idx}: soft delays can only be used in "
+                        "blocks without RF, gradient or ADC events"
+                    )
+                if duration <= 0:
+                    raise ValueError(
+                        f"Block {block_idx}: soft delays need a non-zero block duration"
+                    )
+
+            ext = self._insert_extensions(extensions)
 
             # The duration is written in units of the block raster
             raster = system.block_duration_raster
@@ -108,6 +139,22 @@ class SeqFile:
             )
 
         self.definitions["TotalDuration"] = total_duration
+
+    def _extension_type(self, name: str) -> int:
+        return self.extension_types.setdefault(name, len(self.extension_types) + 1)
+
+    def _insert_extensions(self, extensions: list[tuple[int, int]]) -> int:
+        """Insert the extensions of a block as linked list, return its head id.
+
+        Like pypulseq, the list is sorted by ref and built back to front: the
+        entry with the smallest ref ends the list (next_id = 0) and the one with
+        the largest ref is the head that the block points to. Lists that share
+        their tail share its rows.
+        """
+        ext_id = 0
+        for type_id, ref in sorted(extensions, key=lambda e: e[1]):
+            ext_id = self.extension_lib.insert((type_id, ref, ext_id))
+        return ext_id
 
     def render(self) -> str:
         out = []
@@ -188,6 +235,29 @@ class SeqFile:
             ]
             for idx, adc in self.adc_lib.items():
                 out += [f"{idx:.0f} {adc.render()}\n"]
+            out += ["\n"]
+
+        if len(self.extension_lib) > 0:
+            out += [
+                "# Format of extension lists:\n"
+                "# id type ref next_id\n"
+                "# next_id of 0 terminates the list\n"
+                "# Extension list is followed by extension specifications\n"
+                "[EXTENSIONS]\n"
+            ]
+            for idx, (type_id, ref, next_id) in self.extension_lib.items():
+                out += [f"{idx:.0f} {type_id:.0f} {ref:.0f} {next_id:.0f}\n"]
+            out += ["\n"]
+
+        if len(self.soft_delay_lib) > 0:
+            out += [
+                "# Extension specification for soft delays:\n"
+                "# id num offset factor hint\n"
+                "# ..  ..     us     ..   ..\n"
+                f"extension DELAYS {self.extension_types['DELAYS']}\n"
+            ]
+            for idx, delay in self.soft_delay_lib.items():
+                out += [f"{idx:.0f} {delay.render()}\n"]
             out += ["\n"]
 
         if len(self.shape_lib) > 0:
