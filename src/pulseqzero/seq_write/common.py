@@ -1,7 +1,7 @@
 """functions that are independent of the pypulseq version"""
 
 from __future__ import annotations
-from typing import TYPE_CHECKING, Generic, Hashable, Iterator, TypeVar
+from typing import TYPE_CHECKING, Callable, Generic, Hashable, Iterator, TypeVar
 import math
 import numpy as np
 from ..wrapper import _n
@@ -82,6 +82,8 @@ def compress_shape(samples: np.ndarray) -> np.ndarray:
 
 
 T = TypeVar("T", bound=Hashable)
+K = TypeVar("K", bound=Hashable)
+V = TypeVar("V")
 
 
 class Library(Generic[T]):
@@ -126,3 +128,34 @@ class Cache(Generic[T]):
         # value is returned, otherwise dict[element] = element is inserted.
         # It looks up by equality and returns the value (canonical object).
         return self._cache.setdefault(element, element)
+
+
+class Memo(Generic[K, V]):
+    """Compute a value only once per key.
+
+    Unlike Cache, which needs the finished element to find its equal, the key
+    is built cheaply from the inputs of a computation, so repetitions skip the
+    computation itself. The key must contain every input the value depends on.
+    """
+
+    def __init__(self):
+        self._values: dict[K, V] = {}
+
+    def get(self, key: K, compute: Callable[[], V]) -> V:
+        value = self._values.get(key, _MISSING)
+        if value is _MISSING:
+            value = self._values[key] = compute()
+        return value
+
+
+_MISSING = object()
+
+
+def scalar_key(x) -> float:
+    """A float or one-element tensor / array as hashable memo key."""
+    return x if type(x) is float else _n(x)
+
+
+def array_key(x) -> bytes:
+    """An array or tensor as hashable memo key."""
+    return np.asarray(_n(x), dtype=np.float64).tobytes()

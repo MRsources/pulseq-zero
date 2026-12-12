@@ -52,6 +52,11 @@ class SeqFile:
         # Computed signal waveforms are cached properties on the objects.
         # To re-use the computations we canonicalize rf signals with this cache.
         rf_signal_cache = common.Cache()
+        # Repeated events are converted once: memo_key() -> SeqFile* row
+        rf_memo = common.Memo()
+        trap_memo = common.Memo()
+        arb_grad_memo = common.Memo()
+        adc_memo = common.Memo()
 
         CHANNEL = {"x": 0, "y": 1, "z": 2}
 
@@ -68,25 +73,39 @@ class SeqFile:
             duration = 0.0
 
             for event in block:
-                if isinstance(event, RfPulse):
-                    rf = SeqFileRfPulse.from_event(
-                        event, system, rf_signal_cache, self.shape_lib
+                # Comparing the exact type is faster than an isinstance chain
+                t = type(event)
+                if t is RfPulse:
+                    rf = rf_memo.get(
+                        SeqFileRfPulse.memo_key(event),
+                        lambda: SeqFileRfPulse.from_event(
+                            event, system, rf_signal_cache, self.shape_lib
+                        ),
                     )
                     rf_id = self.rf_lib.insert(rf)
                     duration = max(duration, rf.duration)
-                elif isinstance(event, TrapGrad):
-                    trap = SeqFileTrap.from_event(event, system)
+                elif t is TrapGrad:
+                    trap = trap_memo.get(
+                        SeqFileTrap.memo_key(event),
+                        lambda: SeqFileTrap.from_event(event, system),
+                    )
                     g_id[CHANNEL[event.channel]] = self.grad_lib.insert(trap)
                     duration = max(duration, trap.duration)
-                elif isinstance(event, (ArbitraryGrad | ExtTrapGrad)):
-                    grad = SeqFileArbGrad.from_event(event, system, self.shape_lib)
+                elif t is ArbitraryGrad or t is ExtTrapGrad:
+                    grad = arb_grad_memo.get(
+                        SeqFileArbGrad.memo_key(event),
+                        lambda: SeqFileArbGrad.from_event(event, system, self.shape_lib),
+                    )
                     g_id[CHANNEL[event.channel]] = self.grad_lib.insert(grad)
                     duration = max(duration, grad.duration)
-                elif isinstance(event, Adc):
-                    adc = SeqFileAdc.from_event(event, system)
+                elif t is Adc:
+                    adc = adc_memo.get(
+                        SeqFileAdc.memo_key(event),
+                        lambda: SeqFileAdc.from_event(event, system),
+                    )
                     adc_id = self.adc_lib.insert(adc)
                     duration = max(duration, adc.duration)
-                elif isinstance(event, Delay):
+                elif t is Delay:
                     # A plain delay only extends the block; triggers and digital
                     # outputs (also Delay events) are written as extensions
                     if event._pp_event.type != "delay":
@@ -94,18 +113,18 @@ class SeqFile:
                             f"Writing {event._pp_event.type} events is not implemented yet"
                         )
                     duration = max(duration, float(_n(event.delay)))
-                elif isinstance(event, SoftDelay):
+                elif t is SoftDelay:
                     delay = SeqFileSoftDelay.from_event(event, soft_delay_hints)
                     ref = self.soft_delay_lib.insert(delay)
                     extensions.append((self._extension_type("DELAYS"), ref))
                     soft_delays += 1
                     duration = max(duration, delay.duration)
-                elif isinstance(event, Label):
+                elif t is Label:
                     raise RuntimeError(
                         "pulseq-zero currently has no full Label support"
                     )
                 else:
-                    raise ValueError(f"Unknown event type {type(event).__name__}")
+                    raise ValueError(f"Unknown event type {t.__name__}")
 
             if soft_delays > 0:
                 if soft_delays > 1:

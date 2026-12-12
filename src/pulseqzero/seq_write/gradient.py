@@ -37,6 +37,18 @@ class SeqFileTrap:
     # Contribution to the block duration [s], not part of the row
     duration: float = field(compare=False, repr=False)
 
+    @staticmethod
+    def memo_key(trap: TrapGrad) -> tuple:
+        """The inputs of from_event, see common.Memo"""
+        k = common.scalar_key
+        return (
+            k(trap.amplitude),
+            k(trap.rise_time),
+            k(trap.flat_time),
+            k(trap.fall_time),
+            k(trap.delay),
+        )
+
     @classmethod
     def from_event(cls, trap: TrapGrad, system: Opts) -> SeqFileTrap:
         raster = system.grad_raster_time
@@ -111,6 +123,21 @@ class SeqFileArbGrad:
     delay: float  # s
     # Contribution to the block duration [s], not part of the row
     duration: float = field(compare=False, repr=False)
+
+    @staticmethod
+    def memo_key(grad: ArbitraryGrad | ExtTrapGrad) -> tuple:
+        """The inputs of from_event, see common.Memo"""
+        k = common.scalar_key
+        if isinstance(grad, ExtTrapGrad):
+            return ("ext", common.array_key(grad.waveform), common.array_key(grad._times))
+        return (
+            "arb",
+            common.array_key(grad.waveform),
+            k(grad.delay),
+            k(grad.first),
+            k(grad.last),
+            grad.oversampling,
+        )
 
     @classmethod
     def from_event(

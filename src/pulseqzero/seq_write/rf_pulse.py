@@ -173,6 +173,23 @@ class SeqFileRfPulse:
     # Contribution to the block duration [s], not part of the row
     duration: float = field(compare=False, repr=False)
 
+    @staticmethod
+    def memo_key(pulse: RfPulse) -> tuple:
+        """The inputs of from_event, see common.Memo"""
+        k = common.scalar_key
+        return (
+            pulse.waveform,
+            k(pulse.shape_dur),
+            k(pulse.flip_angle),
+            k(pulse.delay),
+            k(pulse.center),
+            k(pulse.freq_ppm),
+            k(pulse.phase_ppm),
+            k(pulse.freq_offset),
+            k(pulse.phase_offset),
+            pulse.use,
+        )
+
     @classmethod
     def from_event(
         cls,

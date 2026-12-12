@@ -31,6 +31,20 @@ class SeqFileAdc:
     # Contribution to the block duration [s], not part of the row
     duration: float = field(compare=False, repr=False)
 
+    @staticmethod
+    def memo_key(adc: Adc) -> tuple:
+        """The inputs of from_event, see common.Memo"""
+        k = common.scalar_key
+        return (
+            int(adc.num_samples),
+            k(adc.dwell),
+            k(adc.delay),
+            k(adc.freq_ppm),
+            k(adc.phase_ppm),
+            k(adc.freq_offset),
+            k(adc.phase_offset),
+        )
+
     @classmethod
     def from_event(cls, adc: Adc, system: Opts) -> SeqFileAdc:
         # pypulseq rasters the ADC delay to the RF raster, the dwell to the ADC
