@@ -63,6 +63,7 @@ class SeqFile:
         trap_memo = common.Memo()
         arb_grad_memo = common.Memo()
         adc_memo = common.Memo()
+        array_keys = common.ArrayKeys()
 
         CHANNEL = {"x": 0, "y": 1, "z": 2}
 
@@ -84,30 +85,29 @@ class SeqFile:
                 if t is RfPulse:
                     rf = rf_memo.get(
                         SeqFileRfPulse.memo_key(event),
-                        lambda: SeqFileRfPulse.from_event(
-                            event, system, rf_signal_cache, self.shape_lib
-                        ),
+                        SeqFileRfPulse.from_event,
+                        event, system, rf_signal_cache, self.shape_lib,
                     )
                     rf_id = self.rf_lib.insert(rf)
                     duration = max(duration, rf.duration)
                 elif t is TrapGrad:
                     trap = trap_memo.get(
                         SeqFileTrap.memo_key(event),
-                        lambda: SeqFileTrap.from_event(event, system),
+                        SeqFileTrap.from_event, event, system,
                     )
                     g_id[CHANNEL[event.channel]] = self.grad_lib.insert(trap)
                     duration = max(duration, trap.duration)
                 elif t is ArbitraryGrad or t is ExtTrapGrad:
                     grad = arb_grad_memo.get(
-                        SeqFileArbGrad.memo_key(event),
-                        lambda: SeqFileArbGrad.from_event(event, system, self.shape_lib),
+                        SeqFileArbGrad.memo_key(event, array_keys),
+                        SeqFileArbGrad.from_event, event, system, self.shape_lib,
                     )
                     g_id[CHANNEL[event.channel]] = self.grad_lib.insert(grad)
                     duration = max(duration, grad.duration)
                 elif t is Adc:
                     adc = adc_memo.get(
                         SeqFileAdc.memo_key(event),
-                        lambda: SeqFileAdc.from_event(event, system),
+                        SeqFileAdc.from_event, event, system,
                     )
                     adc_id = self.adc_lib.insert(adc)
                     duration = max(duration, adc.duration)
@@ -176,6 +176,8 @@ class SeqFile:
         the largest ref is the head that the block points to. Lists that share
         their tail share its rows.
         """
+        if not extensions:  # most blocks
+            return 0
         ext_id = 0
         for type_id, ref in sorted(extensions, key=lambda e: e[1]):
             ext_id = self.extension_lib.insert((type_id, ref, ext_id))
