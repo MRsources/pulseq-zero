@@ -14,7 +14,7 @@ from . import common
 from ..wrapper import _n, _r
 from ..rf_shapes import ArbitraryShape, RfShape, sample_shape
 from ..events import RfPulse
-from .. import Opts
+from ..opts import Opts
 
 
 @dataclass(frozen=True)

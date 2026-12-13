@@ -44,7 +44,7 @@ jobs:
         run: |
           uv pip install --resolution ${{ matrix.resolution }} \
             --index https://download.pytorch.org/whl/cpu --index-strategy unsafe-best-match \
-            --editable . "pytest>=8" "numpy${{ matrix.numpy }}" "matplotlib${{ matrix.matplotlib }}"
+            --editable ".[all]" "pytest>=8" "numpy${{ matrix.numpy }}" "matplotlib${{ matrix.matplotlib }}"
           uv pip list | grep -iE "^(numpy|torch|mrzerocore|pypulseq) "
 
       - name: Run adapter completeness check
@@ -54,3 +54,23 @@ jobs:
         run: pytest tests -q
         env:
           MPLBACKEND: Agg
+
+  numpy-only:
+    # Only numpy is required: build and write sequences without the extras
+    runs-on: ubuntu-latest
+    name: numpy only (no torch, pypulseq, MRzeroCore)
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.13"
+          activate-environment: true
+
+      - name: Install dependencies
+        run: |
+          uv pip install --editable . "pytest>=8"
+          ! uv pip list | grep -iE "^(torch|mrzerocore|pypulseq) "
+
+      - name: Run optional dependency tests
+        run: pytest tests/test_optional_deps.py -q

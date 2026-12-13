@@ -1,14 +1,19 @@
 from warnings import warn
 from ..wrapper import _n
 from copy import copy, deepcopy
-import MRzeroCore
-import pypulseq
 import numpy as np
 
-from typing import Optional
+from typing import TYPE_CHECKING, Optional
 from types import SimpleNamespace
-from .. import calc_duration, Opts, seq_convert, seq_convert_cached, __version__
+from .. import calc_duration, __version__
+from ..opts import Opts, to_pypulseq_opts
+from .._imports import import_mr0_modules, pypulseq as import_pypulseq
 from ..events import Event, SoftDelay, TrapGrad, ExtTrapGrad, ArbitraryGrad
+
+
+if TYPE_CHECKING:
+    import MRzeroCore
+    import pypulseq
 
 
 class Sequence:
@@ -240,20 +245,30 @@ class Sequence:
     # intact, allowing sequence optimizations with pulseq-in-the-loop.
     # =========================================================================
 
-    def to_pypulseq(self) -> pypulseq.Sequence:
+    def to_pypulseq(self) -> "pypulseq.Sequence":
+        """Build the matching pypulseq sequence (needs pypulseq)."""
         import warnings
+
+        try:
+            pypulseq = import_pypulseq()
+        except ImportError as e:
+            raise ImportError(
+                "Converting to a pypulseq sequence (to_pypulseq, plot, "
+                "check_timing, ...) needs pypulseq: pip install pulseqzero[pypulseq]"
+            ) from e
 
         warnings.warn(
             "pulseqzero.Sequence: translating to PyPulseq — avoid calling "
             "this inside a hot loop.",
             stacklevel=2,
         )
+        system = to_pypulseq_opts(self.system)
         if self.version_minor >= 5:
             pp_seq = pypulseq.Sequence(
-                system=self.system, use_block_cache=self._pp_use_block_cache
+                system=system, use_block_cache=self._pp_use_block_cache
             )
         else:
-            pp_seq = pypulseq.Sequence(system=self.system)
+            pp_seq = pypulseq.Sequence(system=system)
         for block in self.blocks:
             pp_events = [ev.to_pulseq(self.system) for ev in block]
             pp_seq.add_block(*pp_events)
@@ -270,7 +285,7 @@ class Sequence:
         samples_onres: int = 1,
         cached: bool = True,
         off_res: bool = False,
-    ) -> MRzeroCore.Sequence:
+    ) -> "MRzeroCore.Sequence":
         """Convert to an MR-zero sequence, keeping gradients of tensor parameters.
 
         With ``cached``, the result of the last call with the same block layout
@@ -283,7 +298,11 @@ class Sequence:
             is converted as a single instantaneous pulse (``samples_* = 1``,
             with a warning if other values were given) with ``pulse.off_res = False``, i.e.
             simulated as an on-resonant hard pulse.
+
+        Needs MRzeroCore and torch (pip install pulseqzero[mr0]).
         """
+        seq_convert, seq_convert_cached = import_mr0_modules()
+
         if not off_res:
             if (samples_offres, samples_slicesel, samples_onres) != (1, 1, 1):
                 warn(

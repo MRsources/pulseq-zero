@@ -1,11 +1,10 @@
-import pypulseq
 from warnings import warn
 from typing import Optional, cast
 from copy import deepcopy
 import numpy as np
-import torch
 from ..events import Scalar, RfPulse, Event, Array, SoftDelay
-from pypulseq import Opts
+from ..opts import Opts
+from .._backend import is_tensor
 
 
 def calc_duration(*args: Event) -> Scalar:
@@ -15,8 +14,10 @@ def calc_duration(*args: Event) -> Scalar:
 def calc_rf_bandwidth(
     rf: RfPulse, *args, **kwargs
 ) -> float | tuple[float, np.ndarray] | tuple[float, np.ndarray, float]:
+    from .._imports import pypulseq
+
     warn("calc_rf_bandwidth is not differentiable.")
-    return pypulseq.calc_rf_bandwidth(rf.to_pulseq(Opts.default), *args, **kwargs)
+    return pypulseq().calc_rf_bandwidth(rf.to_pulseq(Opts.default), *args, **kwargs)
 
 
 def calc_rf_center(rf: RfPulse) -> tuple[Scalar, int]:
@@ -38,7 +39,9 @@ def traj_to_grad(k: Array, raster_time: Optional[float] = None) -> tuple[Array, 
     sr0 = (g[..., 1:] - g[..., :-1]) / raster_time
 
     # Gradient is now sampled between k-space points whilst the slew rate is between gradient points
-    if torch.is_tensor(k):
+    if is_tensor(k):
+        import torch
+
         sr = torch.zeros((*sr0.shape[:-1], sr0.shape[-1] + 1))
     else:
         sr = np.zeros((*sr0.shape[:-1], sr0.shape[-1] + 1))

@@ -79,6 +79,12 @@ class _SubmoduleShim(importlib.abc.MetaPathFinder, importlib.abc.Loader):
 @contextmanager
 def as_pypulseq(backend):
     """Bind the name ``pypulseq`` to `backend` for the duration of the block."""
+    # pulseq-zero imports pypulseq and MRzeroCore on first use. With the import
+    # finder below in sys.meta_path, the real pypulseq cannot be imported, so
+    # do it now (README users replace the module without such a finder).
+    from pulseqzero import _imports
+    _imports.pypulseq()
+    _imports.import_mr0_modules()
     saved = {
         name: mod for name, mod in sys.modules.items()
         if name == "pypulseq" or name.startswith("pypulseq.")

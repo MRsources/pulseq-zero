@@ -32,16 +32,34 @@ classifiers = [
 # - torch 2.3: autograd.Function needs >=2.0, and torch <2.3 breaks with numpy 2
 #   ("Numpy is not available") without declaring numpy<2 itself
 # - pypulseq 1.5: rf use="undefined" and other 1.5-only API used internally
+# Only numpy is required: building sequences and writing .seq files needs
+# nothing else. The extras are imported on first use (see README).
 dependencies = [
+    "numpy>=1.22",
+]
+
+[project.optional-dependencies]
+# Differentiable sequence parameters (torch tensors)
+torch = [
+    "torch>=2.3",
+]
+# seq.to_mr0(): simulation with MR-zero
+mr0 = [
     "mrzerocore>=1.0.0",
     "mrzerocore>=1.4.0; python_version < '3.11' or python_version >= '3.15'",
-    "numpy>=1.22",
-    "pypulseq>=1.5",
     "torch>=2.3",
+]
+# seq.plot(), check_timing(), to_pypulseq() and other pypulseq pass-throughs
+pypulseq = [
+    "pypulseq>=1.5",
+]
+all = [
+    "pulseqzero[torch,mr0,pypulseq]",
 ]
 
 [dependency-groups]
 dev = [
+    "pulseqzero[all]",
     "pytest>=8",
     # write_ute.py imports pyplot at module level
     "matplotlib",

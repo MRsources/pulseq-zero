@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from . import common
 from ..wrapper import _n, _r
 from ..events import Adc
-from .. import Opts
+from ..opts import Opts
 
 
 @dataclass(frozen=True)

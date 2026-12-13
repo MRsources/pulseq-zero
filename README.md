@@ -18,18 +18,27 @@ At the same time, the required changes to the sequence code are minimal: Pulseq-
 
 ## 1. General Information
 
-Pulseq-zero is hosted on [PyPI](https://pypi.org/project/pulseqzero/). Install it with:
+Pulseq-zero is hosted on [PyPI](https://pypi.org/project/pulseqzero/). Install it with all optional dependencies:
 ```bash
-pip install pulseqzero
+pip install "pulseqzero[all]"
 ```
 
 **Python version.** Use **Python 3.12 or 3.13**. Pulseq-zero itself runs on Python 3.10 – 3.15 (tested in CI on Linux), but `pydisseqt`, a compiled dependency of MRzeroCore, provides prebuilt packages for Windows, macOS and Linux only for Python 3.11 – 3.13 (3.10: no macOS; 3.14: Windows only; 3.15: none). On other combinations, pip builds `pydisseqt` from source, which needs a [Rust toolchain](https://rustup.rs/) and, on Windows, the Microsoft C++ Build Tools (the build otherwise fails with a missing `link.exe`).
 
-**Dependencies.** `pip install pulseqzero` installs all runtime dependencies automatically: `pypulseq>=1.5`, `MRzeroCore>=1.0` (`>=1.4` on Python 3.10 and 3.15), `torch>=2.3` and `numpy>=1.22`. These lower bounds are tested, so pulseq-zero fits into existing environments without forcing upgrades. Nothing has to be installed manually, with two optional exceptions:
+**Dependencies.** Only `numpy>=1.22` is required: building a sequence and writing its `.seq` file needs nothing else. The other dependencies are optional extras, imported only where they are used, so `import pulseqzero` stays fast:
+
+| Extra | Installs | Needed for |
+|---|---|---|
+| `torch` | `torch>=2.3` | Differentiable parameters (torch tensors). pulseq-zero does not import torch itself: a script that passes tensors has imported it, and the functions then compute with torch so that gradients flow. Without tensors, everything runs on numpy. |
+| `mr0` | `MRzeroCore>=1.0` (`>=1.4` on Python 3.10 and 3.15), `torch>=2.3` | `seq.to_mr0()` |
+| `pypulseq` | `pypulseq>=1.5` | `seq.to_pypulseq()` and everything built on it: `seq.plot()`, `check_timing()`, `test_report()`, `calculate_kspace()`, `waveforms()`, ..., `write(use_installed_pypulseq_export=True)`, `calc_rf_bandwidth()` |
+| `all` | all of the above | |
+
+`pip install "pulseqzero[mr0]"` etc. picks single extras. A missing extra raises an `ImportError` that names it. These lower bounds are tested, so pulseq-zero fits into existing environments without forcing upgrades. Nothing else has to be installed manually, with two optional exceptions:
 - `matplotlib`, needed for `seq.plot()` and the demos.
 - A specific PyTorch build (CUDA or CPU-only): install it from the [PyTorch index](https://pytorch.org/get-started/locally/) *before* pulseq-zero.
 
-PyPulseq 1.4.x is not supported. Version-specific arguments of newer PyPulseq releases (`freq_ppm`, `no_signal_scaling`, `use_block_cache`, …) are detected at import time, so pulseq-zero adapts to them.
+PyPulseq 1.4.x is not supported. Version-specific arguments of newer PyPulseq releases (`freq_ppm`, `no_signal_scaling`, `use_block_cache`, …) are detected when pypulseq is first used, so pulseq-zero adapts to them.
 
 Upgrading from pulseq-zero 0.x? See [Migration from 0.x](#migration-from-0x) at the end of §2; new users can skip it.
 
@@ -199,7 +208,7 @@ Good to know:
 - **The demos are the remaining acceptance gate.** `demo/main.py` must complete 30 Adam iterations with non-NaN data loss and monotonically-decreasing SAR; `demo/quickstart.py` must converge to the target TE.
 - **PyTorch CUDA pin.** [demo/pyproject.toml](demo/pyproject.toml) references the CUDA 12.6 wheel index (`download.pytorch.org/whl/cu126`). Swap that index URL (or remove it) if you're on CPU-only or a different CUDA version.
 - **Headless plotting.** `seq.plot()` forwards to pypulseq's plot and expects an interactive matplotlib backend. Export `MPLBACKEND=Agg` to run headless (Agg will render but not show — useful for CI-style runs).
-- **Falling back to plain pip.** If you'd rather skip uv, `pip install --editable .` from the root still works and pulls in the runtime deps. Install `torch` from the [PyTorch index](https://pytorch.org/get-started/locally/) first if you need a specific CUDA/CPU build, and add `pytest` and `matplotlib` for the tests.
+- **Falling back to plain pip.** If you'd rather skip uv, `pip install --editable ".[all]"` from the root still works and pulls in the runtime deps. Install `torch` from the [PyTorch index](https://pytorch.org/get-started/locally/) first if you need a specific CUDA/CPU build, and add `pytest` and `matplotlib` for the tests.
 - **Warnings are single-fire.** `seq.to_pypulseq()` (and `seq.plot()` / other forwarders) emit a `UserWarning` the *first* time they run from a given call site, then stay quiet — Python's default warning filter dedupes by `(message, module, lineno)`. If the warning fires inside an optimization loop, move the call out of the loop.
 
 
@@ -265,7 +274,7 @@ This matters only if you construct and optimize pulse shapes dynamically. Sinc, 
 
 ### pTx `shim_array` (optional)
 
-Every RF factory (`make_block_pulse`, `make_gauss_pulse`, `make_sinc_pulse`, `make_arbitrary_rf`) accepts an optional `shim_array` kwarg: a per-channel transmit shim, carried through unchanged to `to_mr0()` / `to_pypulseq()`. It is only meaningful together with Martin's pTx fork of pypulseq (which adds `set_tx_mode`); pulseq-zero re-exports `set_tx_mode` when that fork is detected at import time, and is a no-op for everyone else. Regular single-channel sequences can ignore this parameter entirely.
+Every RF factory (`make_block_pulse`, `make_gauss_pulse`, `make_sinc_pulse`, `make_arbitrary_rf`) accepts an optional `shim_array` kwarg: a per-channel transmit shim, carried through unchanged to `to_mr0()` / `to_pypulseq()`. It is only meaningful together with Martin's pTx fork of pypulseq (which adds `set_tx_mode`); pulseq-zero re-exports `set_tx_mode` when that fork is installed, and is a no-op for everyone else. Regular single-channel sequences can ignore this parameter entirely.
 
 
 ## 5. References

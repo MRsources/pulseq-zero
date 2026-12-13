@@ -3,11 +3,17 @@
 A drop-in replacement for pypulseq (``import pulseqzero as pp``): sequence
 scripts run unmodified, but every call is recorded into an intermediate,
 differentiable event graph instead of pypulseq's native objects. From that
-graph, ``seq.write()`` / ``seq.plot()`` reconstruct a real pypulseq
-``Sequence`` on demand, and ``seq.to_mr0()`` builds an ``MRzeroCore.Sequence``
-directly from the live torch tensors - so gradients from any
-``requires_grad=True`` sequence parameter flow through PDG simulation and back
-via backpropagation, without ever leaving the tensor graph.
+graph, ``seq.write()`` writes the .seq file itself, ``seq.plot()`` reconstructs
+a real pypulseq ``Sequence`` on demand, and ``seq.to_mr0()`` builds an
+``MRzeroCore.Sequence`` directly from the live torch tensors - so gradients
+from any ``requires_grad=True`` sequence parameter flow through PDG simulation
+and back via backpropagation, without ever leaving the tensor graph.
+
+Only numpy is required. torch, pypulseq and MRzeroCore are optional and only
+imported where they are needed: torch when the script passes tensors (which
+means it imported torch itself) and in ``to_mr0()``, MRzeroCore in
+``to_mr0()``, pypulseq in ``to_pypulseq()`` and the functions built on it
+(``plot()``, ``check_timing()``, ``calc_rf_bandwidth()``, ...).
 
 See the README for usage and the differentiability contract, and Endres &
 Zaiss, "Pulseq-zero: PyPulseq sequence scripts in a differentiable
@@ -18,9 +24,13 @@ optimization loop" (ISMRM 2025, abstract/abstract.md) for the underlying idea.
 # so module-level imports don't all sit at the top of the file - intentional.
 # ruff: noqa: E402
 
-# We mimic the version of the installed pypulseq in case users rely on it
+# We mimic the version of the installed pypulseq in case users rely on it.
+# Without pypulseq, the version whose behavior and .seq format is replicated.
 import importlib.metadata
-__version__ = importlib.metadata.version("pypulseq")
+try:
+    __version__ = importlib.metadata.version("pypulseq")
+except importlib.metadata.PackageNotFoundError:
+    __version__ = "1.5.0"
 
 import numpy
 
@@ -82,25 +92,27 @@ __all__ = [
     "traj_to_grad",
 ]
 
-# Re-exports that only exist in newer pulseq versions
-try:
-    from pypulseq import calc_adc_segments
-except ImportError:
-    pass
 
-# Re-export the shim-generation function if Martin's pTx pulseq is installed
-try:
-    from pypulseq import set_tx_mode as set_tx_mode  # ty: ignore[unresolved-import]
-except ImportError:
-    FREUDENSPRUNG_PTX = False
-else:
-    FREUDENSPRUNG_PTX = True
-    __all__.append("set_tx_mode")
 
-# does not need to be differentiable, use directly from pypulseq
-from pypulseq import Opts, eps, get_supported_labels
-from pypulseq.supported_labels_rf_use import get_supported_rf_uses
-Opts.default = Opts()
+def __getattr__(name):
+    """Re-exports of pypulseq, imported on first use: calc_adc_segments (newer
+    pypulseq versions) and set_tx_mode (Martin's pTx pypulseq)."""
+    if name in ("calc_adc_segments", "set_tx_mode", "FREUDENSPRUNG_PTX"):
+        from ._imports import pypulseq as import_pypulseq
+
+        try:
+            pypulseq = import_pypulseq()
+        except ImportError:
+            pypulseq = None
+        if name == "FREUDENSPRUNG_PTX":
+            return hasattr(pypulseq, "set_tx_mode")
+        if hasattr(pypulseq, name):
+            return getattr(pypulseq, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+# does not need to be differentiable, a copy of pypulseq's without importing it
+from .opts import Opts, eps, get_supported_labels, get_supported_rf_uses
 
 # differentiable math helper functions
 from .math import ceil, floor, round, round_half_up
