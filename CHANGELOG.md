@@ -7,7 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [1.6.0]
+## [2.0.0]
+
+A major version because `pip install pulseqzero` no longer installs torch,
+MRzeroCore and pypulseq, and some helpers return numpy arrays instead of
+tensors when no tensor is passed in (see *Optional dependencies*).
 
 ### Changed
 
