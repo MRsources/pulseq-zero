@@ -8,9 +8,12 @@ the real pypulseq temporarily put back into ``sys.modules``.
 """
 
 import importlib
+import inspect
 import os
 import sys
 from contextlib import contextmanager
+from functools import cache
+from types import SimpleNamespace
 
 _pypulseq = None
 
@@ -60,6 +63,30 @@ def pypulseq():
             raise ImportError("pulseq-zero could not import the real pypulseq")
         _pypulseq = module
     return _pypulseq
+
+
+@cache
+def pypulseq_features() -> SimpleNamespace:
+    """Which optional arguments the installed pypulseq supports.
+
+    The conversion to pypulseq (``to_pulseq``) passes these arguments only if
+    the installed version has them.
+    """
+    pp = pypulseq()
+    arb_rf_params = inspect.signature(pp.make_arbitrary_rf).parameters
+    return SimpleNamespace(
+        # pypulseq 1.5+ added freq_ppm / phase_ppm to all pulse factories
+        pulse_has_ppm="freq_ppm" in inspect.signature(pp.make_block_pulse).parameters,
+        # pypulseq 1.5+ added center and no_signal_scaling to make_arbitrary_rf
+        arb_rf_has_center="center" in arb_rf_params,
+        arb_rf_has_no_signal_scaling="no_signal_scaling" in arb_rf_params,
+        # Martin's pTx pypulseq takes a shim array
+        ptx=hasattr(pp, "set_tx_mode"),
+        # pypulseq 1.5+ added first/last/oversampling to make_arbitrary_grad
+        arb_grad_has_extras="first" in inspect.signature(pp.make_arbitrary_grad).parameters,
+        # pypulseq 1.5+ added freq_ppm / phase_ppm to make_adc
+        adc_has_ppm="freq_ppm" in inspect.signature(pp.make_adc).parameters,
+    )
 
 
 def import_mr0_modules():

@@ -2,7 +2,11 @@
 
 `Opts` mirrors `pypulseq.Opts` (v1.5): same arguments, unit conversion,
 defaults and `set_as_default()`. pypulseq itself is only needed to export to a
-pypulseq sequence; `to_pypulseq_opts` converts the limits for that.
+pypulseq sequence; `Opts.to_pulseq()` converts the limits for that.
+
+Deliberate difference: pypulseq converts `max_slew` with `to_unit="Hz/m"`, a
+gradient unit; here it is `"Hz/m/s"`. The value is the same (both are the
+standard units), only the unit is the right one.
 """
 
 import math
@@ -106,7 +110,7 @@ class Opts:
             max_grad = default.max_grad
 
         if max_slew is not None:
-            max_slew = convert(max_slew, slew_unit, gamma=abs(gamma), to_unit="Hz/m")
+            max_slew = convert(max_slew, slew_unit, gamma=abs(gamma), to_unit="Hz/m/s")
         else:
             max_slew = default.max_slew
 
@@ -155,20 +159,20 @@ class Opts:
         s = [f"{key}: {value}" for key, value in vars(self).items()]
         return "System limits:\n" + "\n".join(s)
 
+    def to_pulseq(self):
+        """The same system limits as a `pypulseq.Opts`, for pypulseq functions.
+
+        The attributes are copied as they are: they are already converted, so
+        `pypulseq.Opts.__init__` is not called again.
+        """
+        from ._imports import pypulseq
+
+        pp_opts = pypulseq().Opts.__new__(pypulseq().Opts)
+        pp_opts.__dict__.update(vars(self))
+        return pp_opts
+
 
 Opts.reset_default()
-
-
-def to_pypulseq_opts(system):
-    """The same system limits as a `pypulseq.Opts`, for pypulseq functions."""
-    from ._imports import pypulseq as import_pypulseq
-
-    pypulseq = import_pypulseq()
-    if isinstance(system, pypulseq.Opts):
-        return system
-    pp_opts = pypulseq.Opts.__new__(pypulseq.Opts)
-    pp_opts.__dict__.update(vars(system))
-    return pp_opts
 
 
 # =============================================================================

@@ -6,7 +6,7 @@ import numpy as np
 from typing import TYPE_CHECKING, Optional
 from types import SimpleNamespace
 from .. import calc_duration, __version__
-from ..opts import Opts, to_pypulseq_opts
+from ..opts import Opts
 from .._imports import import_mr0_modules, pypulseq as import_pypulseq
 from ..events import Event, SoftDelay, TrapGrad, ExtTrapGrad, ArbitraryGrad
 
@@ -262,7 +262,7 @@ class Sequence:
             "this inside a hot loop.",
             stacklevel=2,
         )
-        system = to_pypulseq_opts(self.system)
+        system = self.system.to_pulseq()
         if self.version_minor >= 5:
             pp_seq = pypulseq.Sequence(
                 system=system, use_block_cache=self._pp_use_block_cache

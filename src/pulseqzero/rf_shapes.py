@@ -15,13 +15,13 @@ offsets) are taken from the `RfPulse`, not from the shape.
 
 from __future__ import annotations
 from dataclasses import dataclass
-from functools import cache, lru_cache
+from functools import lru_cache
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
-import inspect as _inspect
 import numpy as np
 
-from .opts import Opts, to_pypulseq_opts
+from .opts import Opts
+from ._imports import pypulseq, pypulseq_features
 from .wrapper import _n, _r
 
 if TYPE_CHECKING:
@@ -29,38 +29,20 @@ if TYPE_CHECKING:
 
 
 # pypulseq is only imported to convert pulses (to_pulseq), not to build them.
-@cache
-def _pp():
-    """pypulseq and the features of the installed version."""
-    from ._imports import pypulseq as import_pypulseq
-
-    pypulseq = import_pypulseq()
-
-    arb_params = _inspect.signature(pypulseq.make_arbitrary_rf).parameters
-    return SimpleNamespace(
-        pp=pypulseq,
-        # pypulseq 1.5+ added freq_ppm / phase_ppm to all pulse factories
-        has_ppm="freq_ppm" in _inspect.signature(pypulseq.make_block_pulse).parameters,
-        # pypulseq 1.5+ added center and no_signal_scaling to make_arbitrary_rf
-        arb_has_center="center" in arb_params,
-        arb_has_no_signal_scaling="no_signal_scaling" in arb_params,
-        # Martin's pTx pypulseq takes a shim array
-        ptx=hasattr(pypulseq, "set_tx_mode"),
-    )
 
 
 def _pulse_args(rf: RfPulse, system: Opts) -> dict:
     """Arguments shared by all pypulseq pulse factories, taken from the pulse."""
-    pp = _pp()
+    features = pypulseq_features()
     return dict(
         flip_angle=_n(rf.flip_angle),
         delay=_r(_n(rf.delay), system.rf_raster_time),
         freq_offset=_n(rf.freq_offset),
         phase_offset=_n(rf.phase_offset),
-        system=to_pypulseq_opts(system),
+        system=system.to_pulseq(),
         use=rf.use,
-        **({"freq_ppm": _n(rf.freq_ppm), "phase_ppm": _n(rf.phase_ppm)} if pp.has_ppm else {}),
-        **({"shim_array": rf.shim_array} if pp.ptx else {}),
+        **({"freq_ppm": _n(rf.freq_ppm), "phase_ppm": _n(rf.phase_ppm)} if features.pulse_has_ppm else {}),
+        **({"shim_array": rf.shim_array} if features.ptx else {}),
     )
 
 
@@ -77,7 +59,7 @@ class BlockShape:
         return times, np.full(2, 1 / duration)
 
     def to_pulseq(self, rf: RfPulse, system: Opts) -> SimpleNamespace:
-        return _pp().pp.make_block_pulse(
+        return pypulseq().make_block_pulse(
             duration=_r(_n(rf.shape_dur), system.rf_raster_time),
             bandwidth=None,
             time_bw_product=None,
@@ -102,7 +84,7 @@ class GaussShape:
         )
 
     def to_pulseq(self, rf: RfPulse, system: Opts) -> SimpleNamespace:
-        return _pp().pp.make_gauss_pulse(
+        return pypulseq().make_gauss_pulse(
             apodization=self.apodization,
             bandwidth=self.bandwidth,
             center_pos=self.center_pos,
@@ -130,7 +112,7 @@ class SincShape:
         )
 
     def to_pulseq(self, rf: RfPulse, system: Opts) -> SimpleNamespace:
-        return _pp().pp.make_sinc_pulse(
+        return pypulseq().make_sinc_pulse(
             apodization=self.apodization,
             center_pos=self.center_pos,
             dwell=_r(self.dwell, system.rf_raster_time),
@@ -155,14 +137,14 @@ class ArbitraryShape:
         return times, signal
 
     def to_pulseq(self, rf: RfPulse, system: Opts) -> SimpleNamespace:
-        pp = _pp()
-        return pp.pp.make_arbitrary_rf(
+        features = pypulseq_features()
+        return pypulseq().make_arbitrary_rf(
             signal=np.asarray(self.signal),
             bandwidth=0.0,  # for grads only
             dwell=_r(self.dwell, system.rf_raster_time),
             time_bw_product=0.0,  # for grads only
-            **({"no_signal_scaling": True} if pp.arb_has_no_signal_scaling else {}),
-            **({"center": self.center} if pp.arb_has_center else {}),
+            **({"no_signal_scaling": True} if features.arb_rf_has_no_signal_scaling else {}),
+            **({"center": self.center} if features.arb_rf_has_center else {}),
             **_NO_GRADIENT,
             **_pulse_args(rf, system),
         )
