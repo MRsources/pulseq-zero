@@ -1,6 +1,6 @@
-import torch
 from typing import cast, Literal, Optional, overload
-from pypulseq import Opts
+from ..opts import Opts, eps
+from .._backend import detach_float, is_tensor, ops
 from ..events import TrapGrad, Scalar, ExtTrapGrad, Array, ArbitraryGrad
 from .grad_funcs import points_to_waveform
 from ..math import ceil
@@ -238,7 +238,7 @@ def make_extended_trapezoid(
     if convert_to_arbitrary:
         # Represent the extended trapezoid on the regularly sampled time grid
         # Time regridding is not differentiable
-        if isinstance(times, torch.Tensor) and times.requires_grad:
+        if is_tensor(times) and times.requires_grad:
             raise ValueError(
                 "make_extended_trapezoid(convert_to_arbitrary=True):"
                 "time regridding is not differentiable but times.requires_grad == True"
@@ -295,7 +295,6 @@ def make_extended_trapezoid_area(
     max_grad: Optional[Scalar] = None,
     max_slew: Optional[Scalar] = None,
 ) -> tuple[ArbitraryGrad | ExtTrapGrad, Array, Array]:
-    from pypulseq import eps
     from warnings import warn
     warn(
         "This was adapted from pypulseq; made differentiable with LLMs. "
@@ -323,19 +322,21 @@ def make_extended_trapezoid_area(
     # The timing is found by a discrete grid search (below) and is not
     # differentiable, so that runs on detached floats. The live tensors are kept
     # aside and autograd is reconnected through grad_amp once the timing is fixed.
-    # float64 keeps the closing area check tight.
-    area_t = torch.as_tensor(area, dtype=torch.float64)
-    grad_start_t = torch.as_tensor(grad_start, dtype=torch.float64)
-    grad_end_t = torch.as_tensor(grad_end, dtype=torch.float64)
-    area = float(area_t.detach())
-    grad_start = float(grad_start_t.detach())
-    grad_end = float(grad_end_t.detach())
-    max_grad = float(cast(Scalar, max_grad))
-    max_slew = float(cast(Scalar, max_slew))
+    # float64 keeps the closing area check tight. Without tensor inputs, this
+    # all runs on numpy.
+    xs = ops(area, grad_start, grad_end)
+    area_t = xs.asarray(area, dtype=float)
+    grad_start_t = xs.asarray(grad_start, dtype=float)
+    grad_end_t = xs.asarray(grad_end, dtype=float)
+    area = detach_float(area_t)
+    grad_start = detach_float(grad_start_t)
+    grad_end = detach_float(grad_end_t)
+    max_grad = detach_float(max_grad)
+    max_slew = detach_float(max_slew)
     if duration is not None:
         # round to ns to shed float noise (e.g. a float32 tensor input) before the
         # ceil-to-raster snap below would otherwise spill into an extra raster.
-        duration = round(float(torch.as_tensor(duration, dtype=torch.float64).detach()), 9)
+        duration = round(detach_float(duration), 9)
 
     def _to_raster(time: float) -> float:
         return np.ceil(time / raster_time) * raster_time
@@ -529,10 +530,10 @@ def make_extended_trapezoid_area(
 
     if n_flat > 0:
         times = np.array([0, n_up, n_up + n_flat, n_up + n_flat + n_down]) * raster_time
-        amplitudes = torch.stack([grad_start_t, grad_amp, grad_amp, grad_end_t])
+        amplitudes = xs.stack([grad_start_t, grad_amp, grad_amp, grad_end_t])
     else:
         times = np.array([0, n_up, n_up + n_down]) * raster_time
-        amplitudes = torch.stack([grad_start_t, grad_amp, grad_end_t])
+        amplitudes = xs.stack([grad_start_t, grad_amp, grad_end_t])
 
     grad = make_extended_trapezoid(
         channel=channel,
@@ -542,7 +543,7 @@ def make_extended_trapezoid_area(
         times=times,
     )
 
-    if not abs(float(torch.as_tensor(grad.area).detach()) - area) < 1e-8:
+    if not abs(detach_float(grad.area) - area) < 1e-8:
         raise ValueError(f"Could not find a solution for area={area}.")
 
     return grad, grad.tt, grad.waveform

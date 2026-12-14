@@ -1260,30 +1260,49 @@ name = "pulseqzero"
 version = "1.5.0"
 source = { editable = "." }
 dependencies = [
-    { name = "mrzerocore" },
     { name = "numpy" },
+]
+
+[package.optional-dependencies]
+all = [
+    { name = "mrzerocore" },
     { name = "pypulseq" },
+    { name = "torch" },
+]
+mr0 = [
+    { name = "mrzerocore" },
+    { name = "torch" },
+]
+pypulseq = [
+    { name = "pypulseq" },
+]
+torch = [
     { name = "torch" },
 ]
 
 [package.dev-dependencies]
 dev = [
     { name = "matplotlib" },
+    { name = "pulseqzero", extra = ["all"] },
     { name = "pytest" },
 ]
 
 [package.metadata]
 requires-dist = [
-    { name = "mrzerocore", specifier = ">=1.0.0" },
-    { name = "mrzerocore", marker = "python_full_version < '3.11' or python_full_version >= '3.15'", specifier = ">=1.4.0" },
+    { name = "mrzerocore", marker = "(python_full_version < '3.11' and extra == 'mr0') or (python_full_version >= '3.15' and extra == 'mr0')", specifier = ">=1.4.0" },
+    { name = "mrzerocore", marker = "extra == 'mr0'", specifier = ">=1.0.0" },
     { name = "numpy", specifier = ">=1.22" },
-    { name = "pypulseq", specifier = ">=1.5" },
-    { name = "torch", specifier = ">=2.3" },
+    { name = "pulseqzero", extras = ["torch", "mr0", "pypulseq"], marker = "extra == 'all'" },
+    { name = "pypulseq", marker = "extra == 'pypulseq'", specifier = ">=1.5" },
+    { name = "torch", marker = "extra == 'mr0'", specifier = ">=2.3" },
+    { name = "torch", marker = "extra == 'torch'", specifier = ">=2.3" },
 ]
+provides-extras = ["torch", "mr0", "pypulseq", "all"]
 
 [package.metadata.requires-dev]
 dev = [
     { name = "matplotlib" },
+    { name = "pulseqzero", extras = ["all"] },
     { name = "pytest", specifier = ">=8" },
 ]
 

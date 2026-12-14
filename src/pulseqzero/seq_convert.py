@@ -3,7 +3,7 @@ from functools import lru_cache
 import numpy as np
 import torch
 import MRzeroCore as mr0
-from pypulseq import Opts
+from .opts import Opts
 
 from . import calc_duration
 from .events import Adc, Delay, SoftDelay, Trigger, Label, RfPulse, TrapGrad, ExtTrapGrad, ArbitraryGrad

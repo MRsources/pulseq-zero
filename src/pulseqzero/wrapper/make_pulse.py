@@ -2,9 +2,9 @@ from typing import Optional, cast
 from warnings import warn
 from copy import copy
 import numpy as np
-import torch
 
-from .. import get_supported_rf_uses, Opts
+from ..opts import get_supported_rf_uses, Opts
+from .._backend import is_tensor
 from ..events import RfPulse, TrapGrad, Scalar, Array
 from ..rf_shapes import ArbitraryShape, BlockShape, GaussShape, SincShape
 from .make_grad import make_trapezoid
@@ -287,7 +287,7 @@ def make_arbitrary_rf(
     duration = len(signal) * dwell
 
     if not no_signal_scaling:
-        if isinstance(signal, torch.Tensor):
+        if is_tensor(signal):
             total = signal.sum().abs()
         else:
             total = np.abs(np.sum(signal))
@@ -360,7 +360,9 @@ def make_arbitrary_rf(
 
 def _calc_shape_center(signal: Array, time: Array) -> Scalar:
     """Detect the excitation peak; if i is a plateau take its center"""
-    if isinstance(signal, torch.Tensor):
+    if is_tensor(signal):
+        import torch
+
         rf_max = torch.max(torch.abs(signal))
         i_peak = torch.where(torch.abs(signal) >= rf_max * 0.99999)[0]
         time_center = cast(Scalar, (time[i_peak[0]] + time[i_peak[-1]]) / 2)

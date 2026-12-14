@@ -19,7 +19,7 @@ import numpy as np
 from . import common
 from ..wrapper import _n, _r
 from ..events import TrapGrad, ArbitraryGrad, ExtTrapGrad
-from .. import Opts
+from ..opts import Opts
 
 
 @dataclass(frozen=True)

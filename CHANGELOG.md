@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Optional dependencies.** Only numpy is required. torch, MRzeroCore and
+  pypulseq are extras (`pulseqzero[torch]`, `[mr0]`, `[pypulseq]`, `[all]`)
+  and are imported on first use, so `import pulseqzero` takes about 80 ms
+  instead of about 2 s. **`pip install pulseqzero` no longer installs them:
+  use `pip install "pulseqzero[all]"` for the previous behavior.**
+  - torch is used when a script passes tensors; then every function computes
+    with torch and gradients flow as before. Without tensors, the gradient
+    helpers (`split_gradient`, `split_gradient_at`, `add_gradients`,
+    `rotate`, `calc_ramp`, `make_extended_trapezoid_area`, ...) and
+    `ceil` / `floor` / `round` return numpy arrays instead of tensors.
+  - `to_mr0()` needs `[mr0]`; `to_pypulseq()`, `plot()`, `check_timing()`
+    and the other pypulseq pass-throughs need `[pypulseq]`. A missing extra
+    raises an `ImportError` that names it.
+  - `Opts`, `eps`, `get_supported_labels` and `get_supported_rf_uses` are
+    copies of pypulseq 1.5's, converted to `pypulseq.Opts` for pypulseq.
+  - `add_gradients` with arbitrary gradients samples on a float64 time grid
+    for tensor inputs too (it was float32).
+
 ## [1.5.0]
 
 ### Added

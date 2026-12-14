@@ -1,12 +1,12 @@
 from typing import Optional
 from ..events import Delay, Scalar, Array, Label, SoftDelay, Adc, Trigger
 from . import _n
-import pypulseq as pp
-from pypulseq import Opts, get_supported_labels
+from ..opts import Opts, get_supported_labels, _check_delay
 
 
 def make_delay(d: Scalar) -> Delay:
-    return Delay(delay=d, _pp_event=pp.make_delay(_n(d)))
+    _check_delay(_n(d))
+    return Delay(delay=d)
 
 
 def make_trigger(

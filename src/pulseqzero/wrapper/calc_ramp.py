@@ -7,7 +7,7 @@ gradient and slew limits, given the gradient `G0` before the start point and
 `G_end` after the end point. The number of connecting points is found by a
 discrete search (try 0 points, then 1, then 2, ... until all constraints can be
 met) and is inherently non-differentiable, but the connecting point *positions*
-are computed with torch ops, so gradients flow from `k0` / `k_end` into the
+are computed with array ops (torch for tensor inputs), so gradients flow from `k0` / `k_end` into the
 returned trajectory - the same boundary as the other adapter functions.
 
 Simplifications / fixes vs. the upstream pypulseq implementation:
@@ -31,9 +31,8 @@ Simplifications / fixes vs. the upstream pypulseq implementation:
 
 from typing import Optional, cast
 
-import torch
-
-from pypulseq import Opts
+from ..opts import Opts
+from .._backend import ops
 
 from ..events import Array, Scalar
 
@@ -70,8 +69,9 @@ def calc_ramp(
 
     Returns
     -------
-    k_out : torch.Tensor, shape [3, n]
-        The connecting k-space points (autograd-connected to `k0` / `k_end`).
+    k_out : array, shape [3, n]
+        The connecting k-space points. A tensor autograd-connected to `k0` /
+        `k_end` if either is a tensor, a numpy array otherwise.
     success : bool
         Whether `k0` and `k_end` were successfully joined.
     """
@@ -87,23 +87,24 @@ def calc_ramp(
     if oversampling:
         grad_raster = 0.5 * grad_raster
 
-    k0 = torch.as_tensor(k0)
-    k_end = torch.as_tensor(k_end)
+    xs = ops(k0, k_end)
+    k0 = xs.asarray(k0)
+    k_end = xs.asarray(k_end)
 
     # Multiplicative slack to keep points constructed exactly on a limit from
     # being rejected by float noise (the analytic placements land on the limit).
     tol = 1.0 + 1e-9
 
-    def sq_norm(v: torch.Tensor) -> torch.Tensor:
+    def sq_norm(v):
         return (v**2).sum()
 
-    def inside_limits(grad: torch.Tensor, slew: torch.Tensor) -> bool:
+    def inside_limits(grad, slew) -> bool:
         # grad: [3 axes, n], slew: [3 axes, n - 1]. Per-sample vector magnitude.
-        grad_ok = bool(torch.all((grad**2).sum(0) <= (max_grad * tol) ** 2))
-        slew_ok = bool(torch.all((slew**2).sum(0) <= (max_slew * tol) ** 2))
+        grad_ok = bool(xs.all((grad**2).sum(0) <= (max_grad * tol) ** 2))
+        slew_ok = bool(xs.all((slew**2).sum(0) <= (max_slew * tol) ** 2))
         return grad_ok and slew_ok
 
-    def place(p: torch.Tensor, dk: torch.Tensor, dkprol: torch.Tensor) -> torch.Tensor:
+    def place(p, dk, dkprol):
         """Place one point as far along `dk` from `p` as the limits allow.
 
         `dkprol` is the prolongation of the previous gradient (`G_prev *
@@ -118,30 +119,30 @@ def calc_ramp(
 
         # Slew-limited: spend the whole slew budget along the connection.
         dkconn = dk - dkprol
-        ksl = p + dkprol + dkconn / torch.linalg.norm(dkconn) * b
+        ksl = p + dkprol + dkconn / xs.norm(dkconn) * b
         if bool(sq_norm(ksl - p) <= (a * tol) ** 2):
             return ksl
 
         # Grad-limited: spend the whole grad budget along the ideal direction.
-        kgl = p + dk / torch.linalg.norm(dk) * a
+        kgl = p + dk / xs.norm(dk) * a
         if bool(sq_norm(kgl - p - dkprol) <= (b * tol) ** 2):
             return kgl
 
         # Both limits active: intersection circle of the two spheres, taking the
         # point on the `kgl` side.
-        c = torch.linalg.norm(dkprol)
+        c = xs.norm(dkprol)
         u = dkprol / c
         c1 = (a**2 - b**2 + c**2) / (2 * c)
-        h = torch.sqrt(torch.clamp(a**2 - c1**2, min=0.0))
-        perp = (kgl - p) - torch.dot(kgl - p, u) * u
-        return p + c1 * u + h * perp / (torch.linalg.norm(perp) + 1e-30)
+        h = xs.sqrt(xs.clip(a**2 - c1**2, 0.0))
+        perp = (kgl - p) - xs.dot(kgl - p, u) * u
+        return p + c1 * u + h * perp / (xs.norm(perp) + 1e-30)
 
     def join_left(k_start, k_stop, g_in, g_out, n):
         if n == 0:
             mid = (k_stop - k_start) / grad_raster
-            grad = torch.stack((g_in, mid, g_out), dim=1)
+            grad = xs.stack((g_in, mid, g_out), axis=1)
             slew = (grad[:, 1:] - grad[:, :-1]) / grad_raster
-            return inside_limits(grad, slew), k_start.new_zeros((3, 0))
+            return inside_limits(grad, slew), xs.zeros_like_shape(k_start, (3, 0))
 
         dk = (k_stop - k_start) / (n + 1)
         g_opt = dk / grad_raster
@@ -154,14 +155,14 @@ def calc_ramp(
             k_left = place(k_start, dk, g_in * grad_raster)
 
         ok, rest = join_right(k_left, k_stop, (k_left - k_start) / grad_raster, g_out, n - 1)
-        return ok, torch.cat((k_left[:, None], rest), dim=1)
+        return ok, xs.cat((k_left[:, None], rest), axis=1)
 
     def join_right(k_start, k_stop, g_in, g_out, n):
         if n == 0:
             mid = (k_stop - k_start) / grad_raster
-            grad = torch.stack((g_in, mid, g_out), dim=1)
+            grad = xs.stack((g_in, mid, g_out), axis=1)
             slew = (grad[:, 1:] - grad[:, :-1]) / grad_raster
-            return inside_limits(grad, slew), k_start.new_zeros((3, 0))
+            return inside_limits(grad, slew), xs.zeros_like_shape(k_start, (3, 0))
 
         dk = (k_start - k_stop) / (n + 1)
         g_opt = -dk / grad_raster
@@ -174,7 +175,7 @@ def calc_ramp(
             k_right = place(k_stop, dk, -g_out * grad_raster)
 
         ok, rest = join_left(k_start, k_right, g_in, (k_stop - k_right) / grad_raster, n - 1)
-        return ok, torch.cat((rest, k_right[:, None]), dim=1)
+        return ok, xs.cat((rest, k_right[:, None]), axis=1)
 
     # Gradients at the connection endpoints.
     g0 = (k0[:, 1] - k0[:, 0]) / grad_raster
@@ -183,12 +184,12 @@ def calc_ramp(
     stop = k_end[:, 0]
 
     # Endpoints already exceed the gradient limit -> impossible to connect.
-    if bool(torch.linalg.norm(g0) > max_grad * tol) or bool(
-        torch.linalg.norm(g_end) > max_grad * tol
+    if bool(xs.norm(g0) > max_grad * tol) or bool(
+        xs.norm(g_end) > max_grad * tol
     ):
-        return start.new_zeros((3, 0)), False
+        return xs.zeros_like_shape(start, (3, 0)), False
 
-    k_out = start.new_zeros((3, 0))
+    k_out = xs.zeros_like_shape(start, (3, 0))
     success = False
     for n in range(max_points + 1):
         success, k_out = join_left(start, stop, g0, g_end, n)

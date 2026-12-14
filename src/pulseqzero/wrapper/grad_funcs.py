@@ -1,10 +1,10 @@
 from copy import copy
 from warnings import warn
 from typing import Optional, TypeVar, cast, TypeGuard, overload
-from pypulseq import Opts
+from ..opts import Opts
 from ..events import TrapGrad, ExtTrapGrad, ArbitraryGrad, Event, Array, Scalar
 from ..math import interp
-import torch
+from .._backend import detach_float, is_tensor, ops
 import numpy as np
 
 GradType = TypeVar("GradType", bound=TrapGrad | ExtTrapGrad | ArbitraryGrad)
@@ -41,7 +41,7 @@ def points_to_waveform(
     )
     time_grid = grid * grad_raster_time + grad_raster_time / 2
 
-    if isinstance(amplitudes, torch.Tensor):
+    if is_tensor(amplitudes):
         return interp(x=time_grid, xp=times, fp=amplitudes)
     else:
         return np.interp(x=time_grid, xp=times, fp=amplitudes)
@@ -58,8 +58,10 @@ def split_gradient(
             f"{type(grad)} is not supported."
         )
 
-    def as_tensor(values: list[Scalar]) -> torch.Tensor:
-        return torch.stack([torch.as_tensor(v) for v in values])
+    xs = ops(grad.delay, grad.rise_time, grad.flat_time, grad.fall_time, grad.amplitude)
+
+    def as_tensor(values: list[Scalar]) -> Array:
+        return xs.stack(values)
 
     if system is None:
         system = Opts.default
@@ -158,16 +160,17 @@ def split_gradient_at(
     # TrapGrad / ExtTrapGrad: split the piecewise-linear shape at the cut line,
     # inserting the interpolated value there. Differentiable in amplitudes and timing.
     t_abs, amp = _control_points(grad)
-    if time_point >= float(t_abs[-1].detach()):
+    if time_point >= detach_float(t_abs[-1]):
         raise ValueError(
             "Splitting of gradient at time point after the end of gradient."
         )
-    if time_point <= float(t_abs[0].detach()):
+    if time_point <= detach_float(t_abs[0]):
         raise ValueError(
             "Splitting of gradient at time point before the start of gradient."
         )
 
-    tp = torch.as_tensor(time_point, dtype=t_abs.dtype).reshape(1)
+    xs = ops(t_abs, amp)
+    tp = xs.asarray([time_point], dtype=t_abs.dtype)
     amp_tp = interp(tp, t_abs, amp)
     left = t_abs < time_point - 1e-9
     right = t_abs > time_point + 1e-9
@@ -175,15 +178,15 @@ def split_gradient_at(
     grad1 = make_extended_trapezoid(
         channel=grad.channel,
         system=system,
-        times=torch.cat([t_abs[left], tp]),
-        amplitudes=torch.cat([amp[left], amp_tp]),
+        times=xs.cat([t_abs[left], tp]),
+        amplitudes=xs.cat([amp[left], amp_tp]),
         skip_check=True,
     )
     grad2 = make_extended_trapezoid(
         channel=grad.channel,
         system=system,
-        times=torch.cat([tp, t_abs[right]]),
-        amplitudes=torch.cat([amp_tp, amp[right]]),
+        times=xs.cat([tp, t_abs[right]]),
+        amplitudes=xs.cat([amp_tp, amp[right]]),
         skip_check=True,
     )
     return grad1, grad2
@@ -260,6 +263,8 @@ def add_gradients(
     # =========================================================================
     if not any(isinstance(g, ArbitraryGrad) for g in grads):
         shapes = [_control_points(g) for g in grads]
+        xs = ops(*(a for shape in shapes for a in shape))
+        shapes = [(xs.asarray(tt), xs.asarray(wf)) for tt, wf in shapes]
 
         # A shape with a non-zero leading edge (e.g. a piece from
         # split_gradient_at) must turn on *just after* its start, otherwise it
@@ -267,27 +272,27 @@ def add_gradients(
         # time past the shared boundary by a few ULPs: small enough that the merge
         # below collapses the extra point (so the seam stays exact), large enough
         # to register and push the boundary strictly outside the support.
-        start = min(float(tt[0].detach()) for tt, _ in shapes)
+        start = min(detach_float(tt[0]) for tt, _ in shapes)
 
         def _nudge(tt, wf):
-            if float(wf[0].detach()) == 0.0 or float(tt[0].detach()) <= start:
+            if detach_float(wf[0]) == 0.0 or detach_float(tt[0]) <= start:
                 return tt, wf
-            eps = 8 * torch.finfo(tt.dtype).eps * tt[:1].abs()
-            return torch.cat([tt[:1] + eps, tt[1:]]), wf
+            eps = 8 * xs.eps(tt) * abs(tt[:1])
+            return xs.cat([tt[:1] + eps, tt[1:]]), wf
 
         shapes = [_nudge(tt, wf) for tt, wf in shapes]
 
         # Union time axis: sorted, with near-coincident points merged away.
         # (Timing gradients are exact except when two breakpoints exactly
         # coincide, where the merge makes the area non-smooth.)
-        times = torch.sort(torch.cat([tt for tt, _ in shapes]))[0]
-        keep = torch.cat((times.new_ones(1, dtype=torch.bool), times.diff() > 1e-9))
+        times = xs.sort(xs.cat([tt for tt, _ in shapes]))
+        keep = xs.cat([xs.asarray([True]), xs.diff(times) > 1e-9])
         times = times[keep]
 
         # Each shape contributes 0 outside its own support; superimpose them.
         # tol=0: the axis is built from these exact times, so a strict boundary
         # makes abutting pieces concatenate instead of summing at the seam.
-        amplitudes = torch.stack(
+        amplitudes = xs.stack(
             [interp(times, tt, wf, left=0, right=0, tol=0.0) for tt, wf in shapes]
         ).sum(0)
 
@@ -301,10 +306,10 @@ def add_gradients(
     common_delay = min(g.delay for g in grads)
     total_duration = max(g.duration for g in grads)
     n = round((float(total_duration) - float(common_delay)) / system.grad_raster_time)
-    grid = (torch.arange(n) + 0.5) * system.grad_raster_time
-
     shapes = [_control_points(g) for g in grads]
-    waveform = torch.stack(
+    xs = ops(*(a for shape in shapes for a in shape))
+    grid = (xs.arange(n) + 0.5) * system.grad_raster_time
+    waveform = xs.stack(
         [interp(grid, tt - common_delay, wf, left=0, right=0) for tt, wf in shapes]
     ).sum(0)
 
@@ -347,8 +352,9 @@ def rotate(
     remaining.remove(axis)
     ax1, ax2 = remaining
 
-    cos_a = torch.cos(torch.as_tensor(angle, dtype=torch.float64))
-    sin_a = torch.sin(torch.as_tensor(angle, dtype=torch.float64))
+    xs = ops(angle)
+    cos_a = xs.cos(xs.asarray(angle, dtype=float))
+    sin_a = xs.sin(xs.asarray(angle, dtype=float))
 
     bypass: list[Event] = []
     on_ax1: list[TrapGrad | ExtTrapGrad | ArbitraryGrad] = []
@@ -408,8 +414,9 @@ def rotate(
 
 def _get_abs_mag(grad: TrapGrad | ExtTrapGrad | ArbitraryGrad) -> float:
     if isinstance(grad, TrapGrad):
-        return float(abs(torch.as_tensor(grad.amplitude).detach()))
-    return float(torch.as_tensor(grad.waveform).detach().abs().max())
+        return abs(detach_float(grad.amplitude))
+    waveform = grad.waveform.detach() if is_tensor(grad.waveform) else np.asarray(grad.waveform)
+    return float(abs(waveform).max())
 
 
 def _all_traps(grads) -> TypeGuard[list[TrapGrad]]:
@@ -425,9 +432,10 @@ def _cumsum(*args: Scalar) -> list[Scalar]:
 
 def _control_points(
     g: TrapGrad | ExtTrapGrad | ArbitraryGrad,
-) -> tuple[torch.Tensor, torch.Tensor]:
+) -> tuple[Array, Array]:
     """A gradient as piecewise-linear control points (absolute times, amplitudes);
-    both tensors keep autograd from the event's fields. (stack promotes dtypes.)"""
+    tensors if any field is one, keeping autograd (stack promotes dtypes),
+    numpy arrays otherwise."""
     if isinstance(g, TrapGrad):
         if g.flat_time > 0:  # trapezoid
             tt = _cumsum(g.delay, g.rise_time, g.flat_time, g.fall_time)
@@ -435,12 +443,12 @@ def _control_points(
         else:  # triangle
             tt = _cumsum(g.delay, g.rise_time, g.fall_time)
             wf = [0.0, g.amplitude, 0.0]
-        return (
-            torch.stack([torch.as_tensor(v) for v in tt]),
-            torch.stack([torch.as_tensor(v) for v in wf]),
-        )
+        xs = ops(*tt, *wf)
+        return xs.stack(tt), xs.stack(wf)
     if isinstance(g, ExtTrapGrad):
         # absolute times and per-point amplitudes stored verbatim
-        return torch.as_tensor(g._times), torch.as_tensor(g.waveform)
+        xs = ops(g._times, g.waveform)
+        return xs.asarray(g._times), xs.asarray(g.waveform)
     # ArbitraryGrad: its samples define a piecewise-linear shape at absolute times.
-    return torch.as_tensor(g.delay) + torch.as_tensor(g.tt), torch.as_tensor(g.waveform)
+    xs = ops(g.delay, g.waveform)
+    return xs.asarray(g.delay) + xs.asarray(g.tt), xs.asarray(g.waveform)

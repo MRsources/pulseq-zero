@@ -16,26 +16,45 @@ This file contains those dataclasses that are the internal pulseq-zero sequence.
 from __future__ import annotations
 from types import SimpleNamespace
 from dataclasses import dataclass
-from typing import Optional
+from functools import cache
+from typing import TYPE_CHECKING, Optional
 import inspect as _inspect
 import numpy as np
-import torch
-import pypulseq as pp
-from pypulseq import Opts
-from pypulseq.make_arbitrary_grad import make_arbitrary_grad as _pp_make_arbitrary_grad
+from .opts import Opts, to_pypulseq_opts
 from .wrapper import _n, _r
+from ._backend import any_tensor
 from .rf_shapes import RfShape
 
-# pypulseq 1.5+ added first/last/oversampling to make_arbitrary_grad
-_PP_ARB_GRAD_HAS_EXTRAS = "first" in _inspect.signature(_pp_make_arbitrary_grad).parameters
-# pypulseq 1.5+ added freq_ppm/phase_ppm to make_adc
-_PP_ADC_HAS_PPM = "freq_ppm" in _inspect.signature(pp.make_adc).parameters
+if TYPE_CHECKING:
+    import torch
+
+    # A field that may carry a live torch tensor (differentiable) or a plain number.
+    Scalar = torch.Tensor | float
+    # Same but for array-likes (used for shim arrays).
+    Array = torch.Tensor | np.ndarray
+else:
+    # torch is optional, these names are only used in annotations
+    Scalar = float
+    Array = np.ndarray
 
 
-# A field that may carry a live torch tensor (differentiable) or a plain number.
-Scalar = torch.Tensor | float
-# Same but for array-likes (used for shim arrays).
-Array = torch.Tensor | np.ndarray
+# pypulseq is only imported to convert events (to_pulseq), not to build them.
+@cache
+def _pp():
+    """pypulseq and the features of the installed version."""
+    from ._imports import pypulseq as import_pypulseq
+
+    pypulseq = import_pypulseq()
+    make_arbitrary_grad = pypulseq.make_arbitrary_grad
+
+    return SimpleNamespace(
+        pp=pypulseq,
+        make_arbitrary_grad=make_arbitrary_grad,
+        # pypulseq 1.5+ added first/last/oversampling to make_arbitrary_grad
+        arb_grad_has_extras="first" in _inspect.signature(make_arbitrary_grad).parameters,
+        # pypulseq 1.5+ added freq_ppm/phase_ppm to make_adc
+        adc_has_ppm="freq_ppm" in _inspect.signature(pypulseq.make_adc).parameters,
+    )
 
 
 @dataclass
@@ -46,7 +65,7 @@ class Label:
 
     def to_pulseq(self, system: Opts):
         typ = "INC" if self.inc else "SET"
-        return pp.make_label(self.label, typ, self.value)
+        return _pp().pp.make_label(self.label, typ, self.value)
 
 
 @dataclass
@@ -125,14 +144,14 @@ class TrapGrad:
         return 0.0
 
     def to_pulseq(self, system: Opts) -> SimpleNamespace:
-        return pp.make_trapezoid(
+        return _pp().pp.make_trapezoid(
             channel=self.channel,
             amplitude=_n(self.amplitude),
             rise_time=_r(_n(self.rise_time), system.grad_raster_time),
             flat_time=_r(_n(self.flat_time), system.grad_raster_time),
             fall_time=_r(_n(self.fall_time), system.grad_raster_time),
             delay=_r(_n(self.delay), system.grad_raster_time),
-            system=system,
+            system=to_pypulseq_opts(system),
         )
 
 
@@ -173,13 +192,14 @@ class ArbitraryGrad:
             return len(self.waveform) * self._grad_raster
 
     def to_pulseq(self, system: Opts) -> SimpleNamespace:
-        return _pp_make_arbitrary_grad(
+        pp = _pp()
+        return pp.make_arbitrary_grad(
             channel=self.channel,
             waveform=_n(self.waveform),
             delay=_r(_n(self.delay), system.grad_raster_time),
-            system=system,
+            system=to_pypulseq_opts(system),
             **({"first": _n(self.first), "last": _n(self.last),
-                "oversampling": self.oversampling} if _PP_ARB_GRAD_HAS_EXTRAS else {}),
+                "oversampling": self.oversampling} if pp.arb_grad_has_extras else {}),
         )
 
 
@@ -227,12 +247,12 @@ class ExtTrapGrad:
         return self.waveform[-1]
 
     def to_pulseq(self, system: Opts) -> SimpleNamespace:
-        return pp.make_extended_trapezoid(
+        return _pp().pp.make_extended_trapezoid(
             channel=self.channel,
             amplitudes=_n(self.waveform),
             convert_to_arbitrary=False,
             times=_r(_n(self._times), system.grad_raster_time),
-            system=system,
+            system=to_pypulseq_opts(system),
         )
 
 
@@ -252,28 +272,28 @@ class Adc:
         return self.delay + self.num_samples * self.dwell + self.dead_time
 
     def to_pulseq(self, system: Opts) -> SimpleNamespace:
-        return pp.make_adc(
+        pp = _pp()
+        return pp.pp.make_adc(
             num_samples=self.num_samples,
             delay=_r(_n(self.delay), system.rf_raster_time),
             dwell=_r(_n(self.dwell), system.adc_raster_time),
             freq_offset=_n(self.freq_offset),
             phase_offset=_n(self.phase_offset),
-            system=system,
-            **({"freq_ppm": _n(self.freq_ppm), "phase_ppm": _n(self.phase_ppm)} if _PP_ADC_HAS_PPM else {}),
+            system=to_pypulseq_opts(system),
+            **({"freq_ppm": _n(self.freq_ppm), "phase_ppm": _n(self.phase_ppm)} if pp.adc_has_ppm else {}),
         )
 
 
 @dataclass
 class Delay:
     delay: Scalar
-    _pp_event: SimpleNamespace  # the pypulseq delay
 
     @property
     def duration(self) -> Scalar:
         return self.delay
 
     def to_pulseq(self, system: Opts) -> SimpleNamespace:
-        return self._pp_event
+        return _pp().pp.make_delay(_n(self.delay))
 
 
 @dataclass
@@ -296,8 +316,9 @@ class Trigger:
         return self.delay + self.shape_dur
 
     def to_pulseq(self, system: Opts) -> SimpleNamespace:
+        pp = _pp().pp
         make = pp.make_trigger if self.type == "trigger" else pp.make_digital_output_pulse
-        return make(self.channel, float(_n(self.delay)), self.shape_dur, system)
+        return make(self.channel, float(_n(self.delay)), self.shape_dur, to_pypulseq_opts(system))
 
 
 @dataclass
@@ -313,7 +334,7 @@ class SoftDelay:
         return self.default_duration
 
     def to_pulseq(self, system: Opts) -> SimpleNamespace:
-        return pp.make_soft_delay(
+        return _pp().pp.make_soft_delay(
             self.hint,
             self.numID,
             float(self.offset),
@@ -330,6 +351,8 @@ Event = RfPulse | TrapGrad | ArbitraryGrad | ExtTrapGrad | Adc | Delay | Trigger
 def _coerce(*operands: Array | Scalar) -> tuple:
     """Coerce operands to torch if any is a tensor. mixing them in arithmetic
     (numpy * tensor) raises, coercing keeps it working and preserves autograd."""
-    if any(isinstance(x, torch.Tensor) for x in operands):
+    if any_tensor(*operands):
+        import torch
+
         return tuple(torch.as_tensor(x) for x in operands)
     return operands
