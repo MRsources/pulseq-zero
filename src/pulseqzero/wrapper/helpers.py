@@ -16,8 +16,9 @@ def calc_rf_bandwidth(
 ) -> float | tuple[float, np.ndarray] | tuple[float, np.ndarray, float]:
     from .._imports import pypulseq
 
+    pp = pypulseq()  # without pypulseq: ImportError before the warning
     warn("calc_rf_bandwidth is not differentiable.")
-    return pypulseq().calc_rf_bandwidth(rf.to_pulseq(Opts.default), *args, **kwargs)
+    return pp.calc_rf_bandwidth(rf.to_pulseq(Opts.default), *args, **kwargs)
 
 
 def calc_rf_center(rf: RfPulse) -> tuple[Scalar, int]:

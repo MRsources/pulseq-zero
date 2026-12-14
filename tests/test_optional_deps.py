@@ -104,6 +104,36 @@ def test_missing_dependencies_raise_import_error():
     assert out.split() == ["to_mr0", "True", "plot", "True", "check_timing", "True"]
 
 
+def test_pypulseq_functions_raise_import_error():
+    """Free functions that need pypulseq: ImportError naming the extra, and
+    for calc_rf_bandwidth before its warning."""
+    out = run(
+        "import warnings\n"
+        "warnings.resetwarnings()\n"
+        "import pulseqzero as pp\n"
+        "print(pp.FREUDENSPRUNG_PTX)\n"
+        "rf = pp.make_block_pulse(1.0, duration=1e-3)\n"
+        "calls = {\n"
+        "    'calc_rf_bandwidth': lambda: pp.calc_rf_bandwidth(rf),\n"
+        "    'set_tx_mode': lambda: pp.set_tx_mode,\n"
+        "    'calc_adc_segments': lambda: pp.calc_adc_segments,\n"
+        "}\n"
+        "for name, call in calls.items():\n"
+        "    with warnings.catch_warnings(record=True) as caught:\n"
+        "        warnings.simplefilter('always')\n"
+        "        try:\n"
+        "            call()\n"
+        "        except ImportError as e:\n"
+        "            print(name, 'pulseqzero[pypulseq]' in str(e), len(caught))\n"
+    )
+    assert out.split() == [
+        "False",
+        "calc_rf_bandwidth", "True", "0",
+        "set_tx_mode", "True", "0",
+        "calc_adc_segments", "True", "0",
+    ]
+
+
 def test_tensors_switch_to_torch():
     """A script that passes tensors gets tensors back, with gradients."""
     torch = pytest.importorskip("torch")

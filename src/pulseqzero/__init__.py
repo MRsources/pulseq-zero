@@ -100,12 +100,13 @@ def __getattr__(name):
     if name in ("calc_adc_segments", "set_tx_mode", "FREUDENSPRUNG_PTX"):
         from ._imports import pypulseq as import_pypulseq
 
-        try:
-            pypulseq = import_pypulseq()
-        except ImportError:
-            pypulseq = None
         if name == "FREUDENSPRUNG_PTX":
-            return hasattr(pypulseq, "set_tx_mode")
+            try:
+                return hasattr(import_pypulseq(), "set_tx_mode")
+            except ImportError:
+                return False
+        # without pypulseq: ImportError that names the extra
+        pypulseq = import_pypulseq()
         if hasattr(pypulseq, name):
             return getattr(pypulseq, name)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
