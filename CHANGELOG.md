@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.6.0]
+
 ### Changed
 
 - **Optional dependencies.** Only numpy is required. torch, MRzeroCore and
@@ -23,9 +25,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     and the other pypulseq pass-throughs need `[pypulseq]`. A missing extra
     raises an `ImportError` that names it.
   - `Opts`, `eps`, `get_supported_labels` and `get_supported_rf_uses` are
-    copies of pypulseq 1.5's, converted to `pypulseq.Opts` for pypulseq.
+    copies of pypulseq 1.5's. `Opts.to_pulseq()` converts the limits to a
+    `pypulseq.Opts` where pypulseq is called. Passing a `pypulseq.Opts` to
+    pulseq-zero is not supported.
   - `add_gradients` with arbitrary gradients samples on a float64 time grid
     for tensor inputs too (it was float32).
+- **Faster `.seq` export.** The writer computes the memo key of a shared
+  waveform array once instead of for every block, looks up library entries by
+  identity before hashing them and skips blocks without extensions early.
+  The written files are unchanged (byte-identical).
 
 ## [1.5.0]
 
