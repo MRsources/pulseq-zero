@@ -95,13 +95,16 @@ def test_missing_dependencies_raise_import_error():
         "import pulseqzero\n"
         "from sequences import LOCAL\n"
         "seq = LOCAL['gre'](pulseqzero)\n"
-        "for f in ('to_mr0', 'plot', 'check_timing'):\n"
+        "for f in ('to_mr0', 'plot', 'to_pypulseq'):\n"
         "    try:\n"
         "        getattr(seq, f)()\n"
         "    except ImportError as e:\n"
         "        print(f, 'pulseqzero[' in str(e))\n"
+        "print('check_timing', seq.check_timing() == (True, []))\n"
     )
-    assert out.split() == ["to_mr0", "True", "plot", "True", "check_timing", "True"]
+    assert out.split() == [
+        "to_mr0", "True", "plot", "True", "to_pypulseq", "True", "check_timing", "True"
+    ]
 
 
 def test_pypulseq_functions_raise_import_error():

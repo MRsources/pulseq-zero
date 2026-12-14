@@ -150,8 +150,26 @@ class Sequence:
     def calculate_pns(self, *args, **kwargs):
         return self.to_pypulseq().calculate_pns(*args, **kwargs)
 
-    def check_timing(self, *args, **kwargs) -> tuple[bool, list[SimpleNamespace]]:
-        return self.to_pypulseq().check_timing(*args, **kwargs)
+    def check_timing(
+        self, print_errors: bool = False, use_installed_pypulseq: bool = False
+    ) -> tuple[bool, list[SimpleNamespace]]:
+        """Check the timing of the sequence as `write()` would write it.
+
+        Returns ``(is_ok, error_report)`` like pypulseq. Besides pypulseq's
+        checks, it reports the gradient discontinuities and invalid blocks for
+        which pypulseq's add_block raises. See seq_write/check_timing.py for
+        the differences. ``use_installed_pypulseq=True`` runs pypulseq's
+        check_timing on the converted sequence instead.
+        """
+        if use_installed_pypulseq:
+            return self.to_pypulseq().check_timing(print_errors)
+
+        from ..seq_write.check_timing import check_timing, format_report
+
+        is_ok, report = check_timing(self)
+        if not is_ok and print_errors:
+            print(format_report(report))
+        return is_ok, report
 
     def evaluate_labels(self, *args, **kwargs) -> dict:
         return self.to_pypulseq().evaluate_labels(*args, **kwargs)

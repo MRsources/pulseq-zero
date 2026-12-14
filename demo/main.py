@@ -6,8 +6,8 @@ vector so the reconstruction stays close to the target (RMS loss on the
 magnitude image) while the SAR proxy ``sum(flips**2)`` goes down.
 
 The sequence is rebuilt from the current flip angles in every iteration.
-``check_timing()`` translates the whole sequence through PyPulseq, so it runs
-once before the loop instead of in every rebuild.
+``check_timing()`` runs once before the loop: the timing does not depend on
+the flip angles.
 
 Run from the repository root:
 

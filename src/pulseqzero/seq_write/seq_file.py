@@ -1,4 +1,6 @@
 from __future__ import annotations
+from dataclasses import dataclass, field
+from types import SimpleNamespace
 from typing import TYPE_CHECKING
 from . import common
 from .. import get_supported_rf_uses
@@ -29,17 +31,41 @@ VERSION_MINOR = 5
 VERSION_REVISION = 0
 
 
+@dataclass(slots=True)
+class SeqFileBlock:
+    """The rows of one block, kept for the timing check (check_timing.py)."""
+
+    index: int  # 1-based, as in [BLOCKS]
+    duration: float = 0.0  # s, on the block raster as written
+    events_duration: float = 0.0  # s, end of the longest event (not rounded)
+    rf: SeqFileRfPulse | None = None
+    grads: list = field(default_factory=lambda: [None, None, None])  # x, y, z
+    adc: SeqFileAdc | None = None
+    soft_delay: SeqFileSoftDelay | None = None
+    triggers: list[SeqFileTrigger] = field(default_factory=list)
+
+
 class SeqFile:
     """The content of a .seq file, built from a pulseq-zero sequence.
     
-    Use render() to serialize into the .seq format."""
+    Use render() to serialize into the .seq format.
 
-    def __init__(self, seq: Sequence):
+    Problems that make the block invalid (two RF pulses in one block, a
+    duration off the block raster, ...) raise a ValueError. With
+    ``strict=False`` they are collected in `errors` instead, in the format of
+    check_timing.py, and `contents` keeps the rows of every block for the
+    timing check.
+    """
+
+    def __init__(self, seq: Sequence, strict: bool = True):
         blocks = seq.blocks
         system = seq.system
 
         self.definitions = common.get_definitions(seq)
         self.blocks = []
+        self.strict = strict
+        self.errors: list[SimpleNamespace] = []
+        self.contents: list[SeqFileBlock] = []
         self.rf_lib = common.Library()
         self.grad_lib = common.Library()
         self.adc_lib = common.Library()
@@ -65,11 +91,11 @@ class SeqFile:
         adc_memo = common.Memo()
         array_keys = common.ArrayKeys()
 
-        CHANNEL = {"x": 0, "y": 1, "z": 2}
-
         total_duration = 0.0
 
         for block_idx, block in enumerate(blocks, start=1):
+            content = SeqFileBlock(block_idx)
+            self.contents.append(content)
             rf_id = 0
             g_id = [0, 0, 0]
             adc_id = 0
@@ -88,38 +114,58 @@ class SeqFile:
                         SeqFileRfPulse.from_event,
                         event, system, rf_signal_cache, self.shape_lib,
                     )
+                    if rf_id:
+                        self._error(block_idx, "rf", "MULTIPLE_EVENTS", "more than one RF pulse")
+                        continue
                     rf_id = self.rf_lib.insert(rf)
+                    content.rf = rf
                     duration = max(duration, rf.duration)
                 elif t is TrapGrad:
                     trap = trap_memo.get(
                         SeqFileTrap.memo_key(event),
                         SeqFileTrap.from_event, event, system,
                     )
-                    g_id[CHANNEL[event.channel]] = self.grad_lib.insert(trap)
+                    if not self._set_grad(content, g_id, event.channel, trap):
+                        continue
                     duration = max(duration, trap.duration)
                 elif t is ArbitraryGrad or t is ExtTrapGrad:
                     grad = arb_grad_memo.get(
                         SeqFileArbGrad.memo_key(event, array_keys),
                         SeqFileArbGrad.from_event, event, system, self.shape_lib,
                     )
-                    g_id[CHANNEL[event.channel]] = self.grad_lib.insert(grad)
+                    if not self._set_grad(content, g_id, event.channel, grad):
+                        continue
                     duration = max(duration, grad.duration)
                 elif t is Adc:
                     adc = adc_memo.get(
                         SeqFileAdc.memo_key(event),
                         SeqFileAdc.from_event, event, system,
                     )
+                    if adc_id:
+                        self._error(block_idx, "adc", "MULTIPLE_EVENTS", "more than one ADC")
+                        continue
                     adc_id = self.adc_lib.insert(adc)
+                    content.adc = adc
                     duration = max(duration, adc.duration)
                 elif t is Delay:
                     duration = max(duration, float(_n(event.delay)))
                 elif t is Trigger:
                     trigger = SeqFileTrigger.from_event(event)
+                    content.triggers.append(trigger)
                     ref = self.trigger_lib.insert(trigger)
                     extensions.append((self._extension_type("TRIGGERS"), ref))
                     duration = max(duration, trigger.duration)
                 elif t is SoftDelay:
-                    delay = SeqFileSoftDelay.from_event(event, soft_delay_hints)
+                    try:
+                        delay = SeqFileSoftDelay.from_event(event, soft_delay_hints)
+                    except ValueError as e:
+                        # The hint and numID of soft delays do not match
+                        if self.strict:
+                            raise
+                        self._error(block_idx, "soft_delay", "SOFT_DELAY_HINT_INCONSISTENCY", str(e))
+                        continue
+                    if content.soft_delay is None:
+                        content.soft_delay = delay
                     ref = self.soft_delay_lib.insert(delay)
                     extensions.append((self._extension_type("DELAYS"), ref))
                     soft_delays += 1
@@ -134,17 +180,20 @@ class SeqFile:
 
             if soft_delays > 0:
                 if soft_delays > 1:
-                    raise ValueError(
-                        f"Block {block_idx}: only one soft delay is allowed per block"
+                    self._error(
+                        block_idx, "soft_delay", "MULTIPLE_EVENTS",
+                        "only one soft delay is allowed per block",
                     )
                 if rf_id or any(g_id) or adc_id:
-                    raise ValueError(
-                        f"Block {block_idx}: soft delays can only be used in "
-                        "blocks without RF, gradient or ADC events"
+                    self._error(
+                        block_idx, "soft_delay", "SOFT_DELAY_WITH_EVENTS",
+                        "soft delays can only be used in blocks without RF, "
+                        "gradient or ADC events",
                     )
                 if duration <= 0:
-                    raise ValueError(
-                        f"Block {block_idx}: soft delays need a non-zero block duration"
+                    self._error(
+                        block_idx, "soft_delay", "SOFT_DELAY_ZERO_DURATION",
+                        "soft delays need a non-zero block duration",
                     )
 
             ext = self._insert_extensions(extensions)
@@ -152,11 +201,14 @@ class SeqFile:
             # The duration is written in units of the block raster
             raster = system.block_duration_raster
             duration_units = round(duration / raster)
-            if abs(duration_units - duration / raster) > 1e-6:
+            if self.strict and abs(duration_units - duration / raster) > 1e-6:
+                # Without strict, check_timing reports it as RASTER error
                 raise ValueError(
                     f"Block {block_idx}: duration {duration * 1e6:g} us is not "
                     f"on the block duration raster of {raster * 1e6:g} us"
                 )
+            content.duration = duration_units * raster
+            content.events_duration = duration
             total_duration += duration
 
             self.blocks.append(
@@ -164,6 +216,27 @@ class SeqFile:
             )
 
         self.definitions["TotalDuration"] = total_duration
+
+    def _error(self, block: int, event: str, error_type: str, message: str) -> None:
+        """A block that cannot be written as given: raise or collect."""
+        if self.strict:
+            raise ValueError(f"Block {block}: {message}")
+        self.errors.append(SimpleNamespace(
+            block=block, event=event, field="", error_type=error_type, message=message,
+        ))
+
+    def _set_grad(self, content: SeqFileBlock, g_id: list[int], channel: str, grad) -> bool:
+        """Insert the gradient of an axis, False if the axis already has one."""
+        axis = "xyz".index(channel)
+        if g_id[axis]:
+            self._error(
+                content.index, "g" + channel, "MULTIPLE_EVENTS",
+                f"more than one gradient on axis {channel}",
+            )
+            return False
+        g_id[axis] = self.grad_lib.insert(grad)
+        content.grads[axis] = grad
+        return True
 
     def _extension_type(self, name: str) -> int:
         return self.extension_types.setdefault(name, len(self.extension_types) + 1)

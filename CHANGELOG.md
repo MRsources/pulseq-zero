@@ -25,15 +25,30 @@ tensors when no tensor is passed in (see *Optional dependencies*).
     helpers (`split_gradient`, `split_gradient_at`, `add_gradients`,
     `rotate`, `calc_ramp`, `make_extended_trapezoid_area`, ...) and
     `ceil` / `floor` / `round` return numpy arrays instead of tensors.
-  - `to_mr0()` needs `[mr0]`; `to_pypulseq()`, `plot()`, `check_timing()`
-    and the other pypulseq pass-throughs need `[pypulseq]`. A missing extra
-    raises an `ImportError` that names it.
+  - `to_mr0()` needs `[mr0]`; `to_pypulseq()`, `plot()` and the other
+    pypulseq pass-throughs need `[pypulseq]`. A missing extra raises an
+    `ImportError` that names it, also for `calc_rf_bandwidth`,
+    `set_tx_mode` and `calc_adc_segments`.
   - `Opts`, `eps`, `get_supported_labels` and `get_supported_rf_uses` are
     copies of pypulseq 1.5's. `Opts.to_pulseq()` converts the limits to a
     `pypulseq.Opts` where pypulseq is called. Passing a `pypulseq.Opts` to
     pulseq-zero is not supported.
   - `add_gradients` with arbitrary gradients samples on a float64 time grid
     for tensor inputs too (it was float32).
+- **`check_timing()` without pypulseq.** It checks the sequence as `write()`
+  writes it, with pypulseq 1.5's checks and the same report
+  (`is_ok, [SimpleNamespace]`, now with a readable `message`), 10-60x faster
+  than translating through pypulseq. It also reports what pypulseq's
+  `add_block` refuses with an exception: gradient discontinuities, a
+  non-zero gradient start after a delay or a non-zero end before the block
+  boundary, and several RF pulses / ADCs / gradients per axis in one block.
+  Unlike pypulseq it checks gradient continuity at every block boundary,
+  including before a block without gradient on that axis and at the end of
+  the sequence. `check_timing(use_installed_pypulseq=True)` runs pypulseq's
+  check instead.
+- `write()` refuses blocks with more than one RF pulse, ADC or gradient per
+  axis (a `ValueError`, like pypulseq). Before, all but the last were
+  silently dropped.
 - **Faster `.seq` export.** The writer computes the memo key of a shared
   waveform array once instead of for every block, looks up library entries by
   identity before hashing them and skips blocks without extensions early.

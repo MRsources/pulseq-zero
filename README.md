@@ -31,7 +31,7 @@ pip install "pulseqzero[all]"
 |---|---|---|
 | `torch` | `torch>=2.3` | Differentiable parameters (torch tensors). pulseq-zero does not import torch itself: a script that passes tensors has imported it, and the functions then compute with torch so that gradients flow. Without tensors, everything runs on numpy. |
 | `mr0` | `MRzeroCore>=1.0` (`>=1.4` on Python 3.10 and 3.15), `torch>=2.3` | `seq.to_mr0()` |
-| `pypulseq` | `pypulseq>=1.5` | `seq.to_pypulseq()` and everything built on it: `seq.plot()`, `check_timing()`, `test_report()`, `calculate_kspace()`, `waveforms()`, ..., `write(use_installed_pypulseq_export=True)`, `calc_rf_bandwidth()` |
+| `pypulseq` | `pypulseq>=1.5` | `seq.to_pypulseq()` and everything built on it: `seq.plot()`, `test_report()`, `calculate_kspace()`, `waveforms()`, ..., `write(use_installed_pypulseq_export=True)`, `calc_rf_bandwidth()` |
 | `all` | all of the above | |
 
 `pip install "pulseqzero[mr0]"` etc. picks single extras. A missing extra raises an `ImportError` that names it. These lower bounds are tested, so pulseq-zero fits into existing environments without forcing upgrades. Nothing else has to be installed manually, with two optional exceptions:
@@ -242,8 +242,8 @@ See [MATH.md](MATH.md) for the full set of differentiable math helpers, includin
 
 Every `pulseqzero.Sequence` supports both paths unconditionally:
 
-- `mr0_seq = seq.to_mr0()` — build an `MRzeroCore.Sequence` for PDG simulation / optimization. Rebuild the sequence from the current parameters in every iteration and convert it: the conversion of the last call with the same block layout is reused, and only blocks that changed or hold tensors are converted again. `seq.to_mr0(cached=False)` converts from scratch. Keep `seq.check_timing()` out of the loop, it translates the whole sequence through PyPulseq.
-- `seq.write("out.seq")` — write a Pulseq 1.5 `.seq` file with pulseq-zero's own writer, byte-identical to what PyPulseq 1.5 writes and 10-20x faster than translating through PyPulseq. It skips the checks PyPulseq runs while building a sequence, like gradient continuity; use `seq.check_timing()` to check the timing. `seq.write("out.seq", use_installed_pypulseq_export=True)` translates through the installed PyPulseq and uses its writer instead.
+- `mr0_seq = seq.to_mr0()` — build an `MRzeroCore.Sequence` for PDG simulation / optimization. Rebuild the sequence from the current parameters in every iteration and convert it: the conversion of the last call with the same block layout is reused, and only blocks that changed or hold tensors are converted again. `seq.to_mr0(cached=False)` converts from scratch. `seq.check_timing()` does not go through PyPulseq and is cheap enough to run in every iteration.
+- `seq.write("out.seq")` — write a Pulseq 1.5 `.seq` file with pulseq-zero's own writer, byte-identical to what PyPulseq 1.5 writes and 10-20x faster than translating through PyPulseq. It skips the checks PyPulseq runs while building a sequence, like gradient continuity; use `seq.check_timing()` to check the timing (without PyPulseq, on the values as written; `check_timing(use_installed_pypulseq=True)` uses PyPulseq's check). `seq.write("out.seq", use_installed_pypulseq_export=True)` translates through the installed PyPulseq and uses its writer instead.
 
 If you need a native PyPulseq `Sequence` for a one-off exotic call, `seq.to_pypulseq()` is the explicit escape hatch.
 
