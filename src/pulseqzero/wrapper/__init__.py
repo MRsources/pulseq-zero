@@ -14,6 +14,8 @@ def _n(x):
     t = type(x)
     if t is float:
         return x
+    if isinstance(x, float):  # numpy.float64
+        return float(x)
     if t is int:
         return float(x)
     if x is None:

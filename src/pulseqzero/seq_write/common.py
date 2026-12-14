@@ -97,12 +97,21 @@ class Library(Generic[T]):
 
     def __init__(self):
         self._ids: dict[T, int] = {}
+        # The same ids by object identity, for the elements stored as keys.
+        # Memoized rows are inserted as the same object again and again; this
+        # skips hashing them. Stored elements stay alive, so their id() cannot
+        # be taken by another object.
+        self._ids_by_identity: dict[int, int] = {}
 
     def insert(self, element: T) -> int:
-        idx = self._ids.get(element)
+        idx = self._ids_by_identity.get(id(element))
+        if idx is not None:
+            return idx
 
+        idx = self._ids.get(element)
         if idx is None:
             idx = self._ids[element] = len(self._ids) + 1
+            self._ids_by_identity[id(element)] = idx
 
         return idx
 
@@ -142,10 +151,12 @@ class Memo(Generic[K, V]):
     def __init__(self):
         self._values: dict[K, V] = {}
 
-    def get(self, key: K, compute: Callable[[], V]) -> V:
+    def get(self, key: K, compute: Callable[..., V], *args) -> V:
+        """The value for `key`, computed as ``compute(*args)`` on a miss.
+        (Arguments instead of a closure: no function object per lookup.)"""
         value = self._values.get(key, _MISSING)
         if value is _MISSING:
-            value = self._values[key] = compute()
+            value = self._values[key] = compute(*args)
         return value
 
 
@@ -154,9 +165,29 @@ _MISSING = object()
 
 def scalar_key(x) -> float:
     """A float or one-element tensor / array as hashable memo key."""
-    return x if type(x) is float else _n(x)
+    # numpy's float64 is a float subclass and hashes like the plain float
+    return x if isinstance(x, float) else _n(x)
 
 
 def array_key(x) -> bytes:
     """An array or tensor as hashable memo key."""
     return np.asarray(_n(x), dtype=np.float64).tobytes()
+
+
+class ArrayKeys:
+    """`array_key`, computed once per array object.
+
+    Sequence.add_block() copies events shallowly, so all repetitions of an
+    event share its waveform array. Looking it up by identity skips converting
+    (and copying) the same samples for every block. The array is kept with its
+    key, so its id cannot be reused by another object while the cache lives.
+    """
+
+    def __init__(self):
+        self._keys: dict[int, tuple[object, bytes]] = {}
+
+    def get(self, x) -> bytes:
+        hit = self._keys.get(id(x))
+        if hit is None or hit[0] is not x:
+            hit = self._keys[id(x)] = (x, array_key(x))
+        return hit[1]

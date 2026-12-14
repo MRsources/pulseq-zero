@@ -125,14 +125,14 @@ class SeqFileArbGrad:
     duration: float = field(compare=False, repr=False)
 
     @staticmethod
-    def memo_key(grad: ArbitraryGrad | ExtTrapGrad) -> tuple:
+    def memo_key(grad: ArbitraryGrad | ExtTrapGrad, array_keys: common.ArrayKeys) -> tuple:
         """The inputs of from_event, see common.Memo"""
         k = common.scalar_key
         if isinstance(grad, ExtTrapGrad):
-            return ("ext", common.array_key(grad.waveform), common.array_key(grad._times))
+            return ("ext", array_keys.get(grad.waveform), array_keys.get(grad._times))
         return (
             "arb",
-            common.array_key(grad.waveform),
+            array_keys.get(grad.waveform),
             k(grad.delay),
             k(grad.first),
             k(grad.last),
